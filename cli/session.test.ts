@@ -98,6 +98,18 @@ describe("session()", () => {
 		});
 	});
 
+	describe("when it starts `claude`", () => {
+		it("asks for auto permission mode", async () => {
+			startSession();
+			await operatorSays("arguments");
+
+			expect(JSON.parse((await phoneHears()) ?? "")).toEqual([
+				"--permission-mode",
+				"auto",
+			]);
+		});
+	});
+
 	describe("when a turn ends as an error", () => {
 		beforeEach(async () => {
 			startSession();
