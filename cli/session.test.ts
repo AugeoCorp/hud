@@ -2,6 +2,7 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { say } from "./client.ts";
 import { clientHeader, fromOperatorPath, toOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import { session } from "./session.ts";
@@ -135,6 +136,14 @@ describe("session()", () => {
 			await expect(running).resolves.toBeUndefined();
 		});
 
+		it("doesn't say the session ended", async () => {
+			await phoneHears();
+			await running;
+			await say(address, "after");
+
+			expect(await phoneHears()).toBe("after");
+		});
+
 		it("leaves what The Operator says next for whoever listens", async () => {
 			await running;
 			await operatorSays("late");
@@ -156,6 +165,10 @@ describe("session()", () => {
 		it("fails with the way it exited", async () => {
 			await expect(running).rejects.toThrow(/exited with code 3/);
 		});
+
+		it("tells The Operator the session ended", async () => {
+			expect(await phoneHears()).toBe("The session ended.");
+		});
 	});
 
 	describe("when `claude` isn't installed", () => {
@@ -170,6 +183,10 @@ describe("session()", () => {
 			await expect(running).rejects.toThrow(
 				/Can't start `hud-test-no-such-program`. Is it installed\?/,
 			);
+		});
+
+		it("tells The Operator the session ended", async () => {
+			expect(await phoneHears()).toBe("The session ended.");
 		});
 	});
 

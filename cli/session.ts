@@ -49,17 +49,20 @@ export async function session(
 		{ once: true },
 	);
 
+	let claudeEnded = false;
 	const exited = new Promise<string>((resolve, reject) => {
-		child.once("error", (error: NodeJS.ErrnoException) =>
+		child.once("error", (error: NodeJS.ErrnoException) => {
+			claudeEnded = true;
 			reject(
 				new Error(
 					error.code === "ENOENT"
 						? `Can't start \`${program}\`. Is it installed?`
 						: `Can't start \`${program}\`: ${error.message}`,
 				),
-			),
-		);
+			);
+		});
 		child.once("close", (code, signal) => {
+			claudeEnded = true;
 			listening.abort();
 			resolve(
 				`exited with ${code === null ? `signal ${signal}` : `code ${code}`}`,
@@ -79,6 +82,10 @@ export async function session(
 	} finally {
 		listening.abort();
 		closeInput();
+		if (claudeEnded && !stop.aborted) {
+			// The failure being thrown is the one to report, not this one.
+			await say(address, "The session ended.").catch(() => {});
+		}
 	}
 }
 
