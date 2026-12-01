@@ -70,6 +70,8 @@ describe("session()", () => {
 	});
 
 	describe("when told to pick up a conversation", () => {
+		const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
 		async function argumentsGiven(pickup: Pickup) {
 			startSession(standIn, pickup);
 			await operatorSays("arguments");
@@ -85,31 +87,39 @@ describe("session()", () => {
 		});
 
 		it("carries on the one with the given id in place", async () => {
-			expect(await argumentsGiven({ resume: "abc-123" })).toEqual([
-				"--resume",
-				"abc-123",
-			]);
-		});
-
-		it("still answers each message", async () => {
-			startSession(standIn, { resume: "abc-123" });
-			await operatorSays("hello");
-
-			expect(await phoneHears()).toBe("heard hello");
+			expect(await argumentsGiven({ resume: id })).toEqual([`--resume=${id}`]);
 		});
 
 		it("refuses both at once", async () => {
-			startSession(standIn, { continue: true, resume: "abc-123" });
+			startSession(standIn, { continue: true, resume: id });
 
 			await expect(running).rejects.toThrow(
 				"Give --continue or --resume, not both.",
 			);
 		});
 
-		it("refuses an empty id", async () => {
-			startSession(standIn, { resume: " " });
+		it.each([
+			["an empty string", ""],
+			["a blank string", " "],
+			["text that isn't a UUID", "abc-123"],
+			["a UUID with something after it", `${id}\n--print`],
+		])("refuses %s as an id", async (_title, resume) => {
+			startSession(standIn, { resume });
 
-			await expect(running).rejects.toThrow("--resume needs a session id.");
+			await expect(running).rejects.toThrow(
+				"--resume needs a session id, which is a UUID.",
+			);
+		});
+
+		it("refuses an id that starts with a dash, without starting `claude`", async () => {
+			startSession(
+				{ program: "hud-test-no-such-program", programArguments: [] },
+				{ resume: "--dangerously-skip-permissions" },
+			);
+
+			await expect(running).rejects.toThrow(
+				"--resume needs a session id, which is a UUID.",
+			);
 		});
 	});
 

@@ -27,13 +27,15 @@ export type Pickup = { continue?: boolean; resume?: string };
  * Runs a headless Claude Code session in the current directory. What The
  * Operator says goes in as messages, and the text each turn ends with is said
  * back. Resolves after `stop` aborts and the session has finished its current
- * turn, and said what it ended with. Rejects if `claude` can't start or exits by itself, or if `hud serve`
- * can't be reached.
+ * turn, and said what it ended with. Rejects if `claude` can't start or exits
+ * by itself, or if `hud serve` can't be reached. Refuses, without starting
+ * `claude`, a `pickup` that asks for both `continue` and `resume`, or whose
+ * `resume` isn't a UUID.
  */
 export async function session(
 	address: string,
 	stop: AbortSignal,
-	pickup: Pickup = {},
+	pickup: Pickup,
 	{ program, programArguments } = claudeCommand,
 ) {
 	const child = spawn(program, [...programArguments, ...pickupFlags(pickup)], {
@@ -86,19 +88,24 @@ export async function session(
 	}
 }
 
+const uuidPattern =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // Resumes in place, on the assumption that the conversation isn't open
 // anywhere else. If it is, each process silently drops the other's turns.
+// The id goes in one argument with its flag, so one starting with `-` can't be
+// read as an option.
 function pickupFlags({ continue: continueLast, resume }: Pickup) {
 	if (continueLast && resume !== undefined) {
 		throw new Error("Give --continue or --resume, not both.");
 	}
-	if (resume !== undefined && resume.trim() === "") {
-		throw new Error("--resume needs a session id.");
+	if (resume !== undefined && !uuidPattern.test(resume)) {
+		throw new Error("--resume needs a session id, which is a UUID.");
 	}
 	if (continueLast) {
 		return ["--continue"];
 	}
-	return resume === undefined ? [] : ["--resume", resume];
+	return resume === undefined ? [] : [`--resume=${resume}`];
 }
 
 async function passMessagesOn(
