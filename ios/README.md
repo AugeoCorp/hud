@@ -41,7 +41,8 @@ thing to check if Full SBS doesn't show up as 3840×1080.
    refused token stops it until you enter the token again.
 
 The chat only runs while the app is in front. Coming back to it asks `hud serve`
-again for anything said meanwhile. Nothing is kept across launches.
+again for anything said meanwhile. The address and token are kept across
+launches; the conversation isn't.
 
 `ServeClientTests` test the chat's connection to `hud serve` against a stand-in
 server; CI runs them on a simulator.
