@@ -15,8 +15,10 @@ import { startServer } from "./server.ts";
 describe("client", () => {
 	let server: Awaited<ReturnType<typeof startServer>>;
 	let address: string;
+	let standIns: ReturnType<typeof createServer>[];
 
 	beforeEach(async () => {
+		standIns = [];
 		server = await startServer({ port: 0, holdMilliseconds: 20 });
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	});
@@ -24,6 +26,10 @@ describe("client", () => {
 	afterEach(() => {
 		server.closeAllConnections();
 		server.close();
+		standIns.forEach((standIn) => {
+			standIn.closeAllConnections();
+			standIn.close();
+		});
 	});
 
 	async function phoneHears() {
@@ -39,6 +45,25 @@ describe("client", () => {
 			body,
 			headers: { [clientHeader]: "test" },
 		});
+	}
+
+	/** Answers each request with the next of `answers`, then the last again. */
+	async function standInAnswering(
+		answers: { status: number; body?: string }[],
+	) {
+		const asked: string[] = [];
+		const standIn = createServer((request, response) => {
+			const { status, body } =
+				answers[Math.min(asked.length, answers.length - 1)];
+			asked.push(request.url ?? "");
+			response.writeHead(status).end(body);
+		});
+		await new Promise<void>((resolve) =>
+			standIn.listen(0, "127.0.0.1", resolve),
+		);
+		standIns.push(standIn);
+		const { port } = standIn.address() as AddressInfo;
+		return { address: `http://127.0.0.1:${port}`, asked };
 	}
 
 	describe("say()", () => {
@@ -61,11 +86,14 @@ describe("client", () => {
 		});
 
 		it("keeps waiting through empty holds until The Operator speaks", async () => {
-			const heard = listen(address);
-			await new Promise((resolve) => setTimeout(resolve, 100));
-			await phoneReports("finally");
+			const standIn = await standInAnswering([
+				{ status: 204 },
+				{ status: 204 },
+				{ status: 200, body: "finally" },
+			]);
 
-			expect(await heard).toBe("finally");
+			expect(await listen(standIn.address)).toBe("finally");
+			expect(standIn.asked).toHaveLength(3);
 		});
 	});
 
@@ -92,11 +120,19 @@ describe("client", () => {
 			});
 
 			it("keeps waiting through empty holds until the agent speaks", async () => {
-				const hearing = phone.hear();
-				await new Promise((resolve) => setTimeout(resolve, 100));
-				await say(address, "finally");
+				const spoken: SpokenMessage = {
+					server: "stand-in",
+					number: 1,
+					text: "finally",
+				};
+				const standIn = await standInAnswering([
+					{ status: 204 },
+					{ status: 204 },
+					{ status: 200, body: JSON.stringify(spoken) },
+				]);
 
-				expect(await hearing).toBe("finally");
+				expect(await new Phone(standIn.address).hear()).toBe("finally");
+				expect(standIn.asked).toHaveLength(3);
 			});
 
 			it("returns undefined when the signal aborts", async () => {
@@ -129,7 +165,11 @@ describe("client", () => {
 				port = (server.address() as AddressInfo).port;
 			});
 
-			// fetch may first try a connection to the old server that is closing.
+			// The retry covers a test artifact, not a bug in `say`. A long-lived
+			// process saying right after a restart can reuse a pooled connection to
+			// the old server and fail once. `hud say` is one process per call, so it
+			// never does. Don't remove this, and don't read it as proof `say` is
+			// safe straight after a restart.
 			function sayOnceServerIsBack(message: string) {
 				return vi.waitFor(() => say(address, message));
 			}
@@ -157,17 +197,19 @@ describe("client", () => {
 		});
 
 		describe("when an answer to a reply is lost", () => {
-			let receivedIds: (string | null)[];
+			let idsHeard: (string | null)[];
 			let lying: ReturnType<typeof createServer>;
 
+			// Hears every reply, but never answers the second one it hears: it
+			// drops the connection after reading the whole message.
 			beforeEach(async () => {
-				receivedIds = [];
+				idsHeard = [];
 				lying = createServer((request, response) => {
 					const url = new URL(request.url ?? "", "http://127.0.0.1");
-					receivedIds.push(url.searchParams.get("id"));
+					idsHeard.push(url.searchParams.get("id"));
 					request.resume();
 					request.on("end", () => {
-						if (receivedIds.length === 2) {
+						if (idsHeard.length === 2) {
 							request.socket.destroy();
 						} else {
 							response.writeHead(204).end();
@@ -191,7 +233,10 @@ describe("client", () => {
 				await lost.reply("reaches the server");
 				await lost.reply("answer is lost");
 
-				expect(receivedIds[1]).toBe(receivedIds[2]);
+				const [idOfFirst, idOfLost, idOfResend] = idsHeard;
+				expect(idsHeard).toHaveLength(3);
+				expect(idOfResend).toBe(idOfLost);
+				expect(idOfLost).not.toBe(idOfFirst);
 			});
 		});
 	});

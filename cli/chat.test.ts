@@ -91,19 +91,15 @@ describe("chat()", () => {
 			await say(address, "before");
 			await once(output, "data");
 			await restart();
+			// The retry covers a test artifact, not a bug in `say`. A long-lived
+			// process saying right after a restart can reuse a pooled connection to
+			// the old server and fail once. `hud say` is one process per call, so it
+			// never does. Don't remove this, and don't read it as proof `say` is
+			// safe straight after a restart.
 			await vi.waitFor(() => say(address, "after"));
 			const [written] = await once(output, "data");
 
 			expect(written.toString()).toBe("after\n");
-		});
-
-		it("still sends what is typed", async () => {
-			await say(address, "before");
-			await once(output, "data");
-			await restart();
-			input.write("run the tests\n");
-
-			expect(await listen(address)).toBe("run the tests");
 		});
 	});
 

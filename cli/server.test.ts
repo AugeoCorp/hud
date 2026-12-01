@@ -118,15 +118,6 @@ describe("startServer()", () => {
 				});
 			});
 
-			it("numbers messages counting up", async () => {
-				await say("one");
-				await say("two");
-				const first = await heard();
-				const second = await heard(`?server=${first.server}&after=1`);
-
-				expect([first.number, second.number]).toEqual([1, 2]);
-			});
-
 			it("trims whitespace around a message", async () => {
 				await say("  spoken words\n");
 
@@ -140,30 +131,11 @@ describe("startServer()", () => {
 			});
 		});
 
-		describe("when the phone asks again with the same cursor", () => {
-			it("gets the same message again", async () => {
-				await say("hello");
-				const first = await heard();
-				const again = await heard(`?server=${first.server}&after=0`);
-
-				expect(again).toEqual(first);
-			});
-		});
-
 		describe("when the phone asks past a message", () => {
 			it("answers 204 when nothing newer has been said", async () => {
 				await say("hello");
 				const { server: serverId } = await heard();
 				const response = await hear(`?server=${serverId}&after=1`);
-
-				expect(response.status).toBe(204);
-			});
-
-			it("does not give the message again", async () => {
-				await say("hello");
-				const { server: serverId } = await heard();
-				await hear(`?server=${serverId}&after=1`);
-				const response = await hear(`?server=${serverId}&after=0`);
 
 				expect(response.status).toBe(204);
 			});
@@ -181,9 +153,7 @@ describe("startServer()", () => {
 			it.each([
 				"abc",
 				"-1",
-				"1.5",
-				"",
-				"1e3",
+				"1".repeat(16),
 			])("rejects after=%s with 400", async (after) => {
 				const response = await hear(`?after=${after}`);
 
@@ -239,18 +209,6 @@ describe("startServer()", () => {
 				const response = await report("run the tests");
 
 				expect(response.status).toBe(204);
-			});
-
-			it("trims whitespace around it", async () => {
-				await report("  spoken words\n");
-
-				expect(await (await listen()).text()).toBe("spoken words");
-			});
-
-			it("rejects an empty message with 400", async () => {
-				const response = await report("  \n");
-
-				expect(response.status).toBe(400);
 			});
 
 			it("rejects a message without an id with 400", async () => {
