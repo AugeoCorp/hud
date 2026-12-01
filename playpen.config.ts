@@ -29,5 +29,5 @@ export default {
 			"releases.delta.dev",
 			"delta.zed.dev",
 		],
-	}
+	},
 };
