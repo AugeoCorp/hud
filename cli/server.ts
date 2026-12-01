@@ -36,7 +36,11 @@ export function startServer({
 			return respond(response, 403, `Send the ${clientHeader} header.`);
 		}
 		if (request.method === "POST") {
-			const message = (await text(request)).trim();
+			const body = await text(request).catch(() => undefined);
+			if (body === undefined) {
+				return; // The sender hung up mid-body; there is nobody to answer.
+			}
+			const message = body.trim();
 			if (!message) {
 				return respond(response, 400, "The message is empty.");
 			}

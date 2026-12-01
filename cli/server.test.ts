@@ -1,5 +1,5 @@
 // @vitest-environment node
-import type { AddressInfo } from "node:net";
+import { type AddressInfo, connect } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { clientHeader, fromOperatorPath, toOperatorPath } from "./protocol.ts";
@@ -23,6 +23,21 @@ describe("startServer()", () => {
 
 	function post(path: string, body: string) {
 		return call(path, { method: "POST", body });
+	}
+
+	function dropPostPartway(path: string) {
+		const { port } = server.address() as AddressInfo;
+		return new Promise<void>((resolve) => {
+			const socket = connect(port, "127.0.0.1", () => {
+				socket.write(
+					`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n` +
+						"Content-Length: 100\r\n\r\nhello",
+				);
+				setTimeout(() => socket.destroy(), 20);
+			});
+			socket.on("error", () => undefined);
+			socket.on("close", () => resolve());
+		});
 	}
 
 	afterEach(() => {
@@ -98,6 +113,13 @@ describe("startServer()", () => {
 			const response = await call(toOperatorPath, { method: "DELETE" });
 
 			expect(response.status).toBe(405);
+		});
+
+		it("keeps serving after a POST drops partway through its body", async () => {
+			await dropPostPartway(toOperatorPath);
+			const response = await post(toOperatorPath, "after");
+
+			expect(response.status).toBe(204);
 		});
 
 		it("does not lose a message to a GET that gave up", async () => {
