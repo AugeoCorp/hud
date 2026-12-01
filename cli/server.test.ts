@@ -99,13 +99,13 @@ describe("startServer()", () => {
 		});
 	}
 
-	/** Asks the way the phone does, then dies before reading any answer. */
-	function askAndDie(query: string) {
+	/** Asks for `path`, then dies before reading any answer. */
+	function askAndDie(path: string) {
 		const { port } = server.address() as AddressInfo;
 		return new Promise<{ die: () => Promise<void> }>((resolve) => {
 			const socket = connect(port, "127.0.0.1", () => {
 				socket.write(
-					`GET ${toOperatorPath}${query} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n\r\n`,
+					`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n\r\n`,
 					() =>
 						resolve({
 							die: () =>
@@ -624,11 +624,33 @@ describe("startServer()", () => {
 
 		describe("when the phone dies before the answer reaches it", () => {
 			it("gives the same message to the next ask", async () => {
-				const asking = await askAndDie("");
+				const asking = await askAndDie(toOperatorPath);
 				await say("hello");
 				await asking.die();
 
 				expect(await heard()).toMatchObject({ number: 1, text: "hello" });
+			});
+		});
+
+		describe("when the agent hangs up before its answer goes out", () => {
+			beforeEach(() => {
+				let stalled = false;
+				server.on("request", (request) => {
+					if (request.method === "GET" && !stalled) {
+						stalled = true;
+						// Nothing written to this listener reaches the wire, as when it
+						// hangs up before the server's answer is on its way.
+						request.socket.write = () => true;
+					}
+				});
+			});
+
+			it("gives the message to the next listener", async () => {
+				const listening = await askAndDie(fromOperatorPath);
+				await report("hello");
+				await listening.die();
+
+				expect(await (await listen()).text()).toBe("hello");
 			});
 		});
 	});

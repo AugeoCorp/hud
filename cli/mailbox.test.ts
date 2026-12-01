@@ -60,6 +60,26 @@ describe("Mailbox", () => {
 		});
 	});
 
+	describe("when a message is put back", () => {
+		beforeEach(() => mailbox.put("second"));
+
+		it("gives it out before the messages already kept", async () => {
+			mailbox.putBack("first");
+			const taken = [await mailbox.take(signal), await mailbox.take(signal)];
+
+			expect(taken).toEqual(["first", "second"]);
+		});
+	});
+
+	describe("when a message is put back while someone is waiting", () => {
+		it("gives it to them", async () => {
+			const waiting = mailbox.take(signal);
+			mailbox.putBack("hello");
+
+			expect(await waiting).toBe("hello");
+		});
+	});
+
 	describe("when the signal aborts while waiting", () => {
 		let controller: AbortController;
 

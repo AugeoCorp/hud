@@ -20,18 +20,21 @@ describe("session()", () => {
 	let running: Promise<void>;
 	let phone: Phone;
 	let heldPid: number | undefined;
+	let listensSeen: number;
 	let waitingListeners: number;
 
 	beforeEach(async () => {
 		server = await startServer({
 			port: 0,
-			holdMilliseconds: 20,
+			holdMilliseconds: 10_000,
 			token: testToken,
 		});
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		listensSeen = 0;
 		waitingListeners = 0;
 		server.on("request", (request, response) => {
 			if (request.method === "GET" && request.url === fromOperatorPath) {
+				listensSeen += 1;
 				waitingListeners += 1;
 				response.on("close", () => {
 					waitingListeners -= 1;
@@ -194,9 +197,12 @@ describe("session()", () => {
 		beforeEach(async () => {
 			startSession();
 			await holdTurnOpen();
+			// The `listen` after the one that took "hold" is waiting. The hold
+			// outlasts the test, so no other `listen` can be on its way.
+			await vi.waitFor(() => expect(listensSeen).toBe(2));
 			stop.abort();
-			// Until the server notices the hung up `listen`, it would still hand
-			// that listener the next message.
+			// Until the server notices the stopped `listen` hang up, it would still
+			// hand that listener the next message.
 			await vi.waitFor(() => expect(waitingListeners).toBe(0));
 		});
 

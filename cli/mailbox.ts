@@ -15,6 +15,16 @@ export class Mailbox {
 		}
 	}
 
+	/** Puts a message its taker never received back first in line. */
+	putBack(message: string) {
+		const waiter = this.#waiters.shift();
+		if (waiter) {
+			waiter(message);
+		} else {
+			this.#messages.unshift(message);
+		}
+	}
+
 	/** Resolves with the next message, or `undefined` once `signal` aborts. */
 	take(signal: AbortSignal): Promise<string | undefined> {
 		if (signal.aborted) {

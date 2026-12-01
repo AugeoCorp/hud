@@ -5,6 +5,7 @@ import {
 	type Server,
 	type ServerResponse,
 } from "node:http";
+import { finished } from "node:stream";
 
 import { Mailbox } from "./mailbox.ts";
 import { Outbox } from "./outbox.ts";
@@ -105,9 +106,17 @@ export function startServer({
 		},
 		[`GET ${fromOperatorPath}`]: async (_request, response) => {
 			const message = await inbox.take(holdSignal(response, holdMilliseconds));
-			return message === undefined
-				? respond(response, 204)
-				: respond(response, 200, message);
+			if (message === undefined) {
+				return respond(response, 204);
+			}
+			// The listener can hang up before the server notices. An answer that
+			// never finished going out leaves the message for the next listener.
+			finished(response, (error) => {
+				if (error) {
+					inbox.putBack(message);
+				}
+			});
+			respond(response, 200, message);
 		},
 	};
 
