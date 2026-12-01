@@ -4,10 +4,11 @@ import type { Readable, Writable } from "node:stream";
 
 import { listen, say } from "./client.ts";
 
-/**
- * No permission flags on purpose: what The Operator's settings already allow
- * runs, and anything else is refused and left for the model to explain.
- */
+// Auto mode, always: with nobody at the terminal to approve a tool call, the
+// default mode would refuse any that needs approval. Added in `session`, so a
+// stand-in for `claude` sees it too.
+const permissionArguments = ["--permission-mode", "auto"];
+
 const claudeCommand = {
 	program: "claude",
 	programArguments: [
@@ -36,7 +37,7 @@ export async function session(
 	if (stop.aborted) {
 		return;
 	}
-	const child = spawn(program, programArguments, {
+	const child = spawn(program, [...programArguments, ...permissionArguments], {
 		stdio: ["pipe", "pipe", "inherit"],
 	});
 	// A write after `claude` has gone is reported through its exit instead.
