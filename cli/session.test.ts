@@ -1,6 +1,6 @@
 // @vitest-environment node
 import type { AddressInfo } from "node:net";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Phone, say } from "./client.ts";
 import { clientHeader, fromOperatorPath } from "./protocol.ts";
@@ -19,10 +19,20 @@ describe("session()", () => {
 	let running: Promise<void>;
 	let phone: Phone;
 	let heldPid: number | undefined;
+	let waitingListeners: number;
 
 	beforeEach(async () => {
 		server = await startServer({ port: 0, holdMilliseconds: 20 });
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		waitingListeners = 0;
+		server.on("request", (request, response) => {
+			if (request.method === "GET" && request.url === fromOperatorPath) {
+				waitingListeners += 1;
+				response.on("close", () => {
+					waitingListeners -= 1;
+				});
+			}
+		});
 		stop = new AbortController();
 		phone = new Phone(address);
 	});
@@ -53,6 +63,10 @@ describe("session()", () => {
 	async function holdTurnOpen() {
 		await operatorSays("hold");
 		heldPid = Number((await phoneHears())?.replace("pid ", ""));
+	}
+
+	function finishHeldTurn() {
+		process.kill(heldPid as number, "SIGUSR1");
 	}
 
 	function isRunning(pid: number | undefined) {
@@ -157,14 +171,25 @@ describe("session()", () => {
 
 			expect(await phoneHears()).toBe("after");
 		});
+	});
+
+	describe("when stopped while a turn is held open", () => {
+		beforeEach(async () => {
+			startSession();
+			await holdTurnOpen();
+			stop.abort();
+			// Until the server notices the hung up `listen`, it would still hand
+			// that listener the next message.
+			await vi.waitFor(() => expect(waitingListeners).toBe(0));
+		});
 
 		it("leaves what The Operator says next for whoever listens", async () => {
-			await running;
 			await operatorSays("late");
-
 			const response = await fetch(`${address}${fromOperatorPath}`, {
 				headers: { [clientHeader]: "test" },
 			});
+			await finishHeldTurn();
+			await running;
 
 			expect(await response.text()).toBe("late");
 		});
