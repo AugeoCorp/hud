@@ -4,7 +4,7 @@ import Synchronization
 /// Stands in for `hud serve` inside a `URLSession`: answers each request with
 /// the next of the answers it was given, then the last again, and keeps every
 /// request it was asked.
-final class StandInServer: URLProtocol, @unchecked Sendable {
+final class StandInServer: URLProtocol {
 	indirect enum Answer: Sendable {
 		case status(Int)
 		case message(server: String, number: Int, text: String)
@@ -80,9 +80,12 @@ final class StandInServer: URLProtocol, @unchecked Sendable {
 		case .hold:
 			break
 		case .after(let action, let answer):
+			// URLSession waits for this request until the stand-in answers, and
+			// touches it from no other task meanwhile.
+			nonisolated(unsafe) let standIn = self
 			Task {
 				await action()
-				respond(with: answer)
+				standIn.respond(with: answer)
 			}
 		}
 	}
