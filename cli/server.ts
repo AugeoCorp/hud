@@ -101,7 +101,10 @@ export function startServer({
 	};
 
 	function handle(request: IncomingMessage, response: ServerResponse) {
-		const path = new URL(request.url ?? "", "http://127.0.0.1").pathname;
+		const path = pathOf(request);
+		if (path === undefined) {
+			return respond(response, 400, "The request target is not a URL.");
+		}
 		if (path !== toOperatorPath && path !== fromOperatorPath) {
 			return respond(response, 404);
 		}
@@ -117,6 +120,11 @@ export function startServer({
 		server.once("error", reject);
 		server.listen(port, "127.0.0.1", () => resolve(server));
 	});
+}
+
+/** The path asked for, or `undefined` if the request target won't parse. */
+function pathOf(request: IncomingMessage) {
+	return URL.parse(request.url ?? "", "http://127.0.0.1")?.pathname;
 }
 
 function parametersOf(request: IncomingMessage) {
