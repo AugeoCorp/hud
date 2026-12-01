@@ -12,6 +12,13 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 	private let messageField = UITextField()
 	private let logger = Logger(subsystem: "com.augeocorp.hud", category: "chat")
 
+	private var address = UserDefaults.standard.url(
+		forKey: ChatViewController.addressKey
+	)
+	private var token: String?
+	private var tokenUnreadable = false
+	private var tokenRefused = false
+
 	private var client: ServeClient?
 	private var outgoing: AsyncStream<String>.Continuation?
 	private var hearing: Task<Void, Never>?
@@ -23,6 +30,14 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 	override func viewDidLoad() {
 		super.viewDidLoad()
 		view.backgroundColor = .systemBackground
+		do {
+			token = try PairingToken.load()
+		} catch {
+			tokenUnreadable = true
+			logger.error(
+				"Can't read the pairing token: \(String(describing: error), privacy: .public)"
+			)
+		}
 		layout()
 
 		// iOS suspends the app in the background, which can leave a hear
@@ -45,24 +60,31 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 			return false
 		}
 		textField.resignFirstResponder()
-		UserDefaults.standard.set(
-			URL(typedAddress: addressField.text ?? ""),
-			forKey: Self.addressKey
-		)
-		PairingToken.save(
-			(tokenField.text ?? "").trimmingCharacters(in: .whitespaces)
-		)
-		connect()
+		let typedAddress = URL(typedAddress: addressField.text ?? "")
+		let typedToken = (tokenField.text ?? "")
+			.trimmingCharacters(in: .whitespaces)
+		let tokenChanged = !typedToken.isEmpty && typedToken != token
+		if tokenChanged {
+			save(token: typedToken)
+		}
+		if typedAddress != address {
+			address = typedAddress
+			UserDefaults.standard.set(typedAddress, forKey: Self.addressKey)
+			connect()
+		} else if tokenChanged {
+			changeToken()
+		}
 		return true
 	}
 
+	/// Starts a fresh conversation with `hud serve` at `address`.
 	private func connect() {
 		disconnect()
-		guard
-			let address = UserDefaults.standard.url(forKey: Self.addressKey),
-			let token = PairingToken.load()
-		else {
-			statusLabel.text = "Enter the hud serve address and pairing token."
+		guard let address, let token else {
+			statusLabel.text =
+				tokenUnreadable
+				? "Couldn't read the pairing token. Enter it again."
+				: "Enter the hud serve address and pairing token."
 			return
 		}
 
@@ -78,15 +100,28 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 			}
 		}
 		sending = Task { [weak self] in
-			do {
-				for await message in messages {
+			for await message in messages {
+				do {
 					try await client.reply(message)
+				} catch is CancellationError {
+					return
+				} catch {
+					self?.append(speaker: "Not sent", message)
+					self?.show(error)
 				}
-			} catch {
-				self?.show(error)
 			}
 		}
 		startHearing()
+	}
+
+	/// Keeps the conversation, and what has been heard, under the new token.
+	private func changeToken() {
+		guard let client, let token else { return connect() }
+		tokenRefused = false
+		Task { [weak self] in
+			await client.change(token: token)
+			self?.startHearing()
+		}
 	}
 
 	private func disconnect() {
@@ -94,12 +129,17 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 		outgoing?.finish()
 		outgoing = nil
 		client = nil
+		tokenRefused = false
 	}
 
+	/// Asks again from the cursor, once the hear before has ended, so two are
+	/// never in flight.
 	@objc private func startHearing() {
 		guard let client else { return }
-		hearing?.cancel()
+		let previous = hearing
+		previous?.cancel()
 		hearing = Task { [weak self] in
+			await previous?.value
 			do {
 				while true {
 					let message = try await client.hear()
@@ -111,14 +151,25 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 		}
 	}
 
-	/// Queues `text` to be sent, unless it's empty or there's no `hud serve` to
-	/// send it to.
+	/// Queues `text` to be sent, unless it's empty or can't be sent.
 	private func send(_ text: String) -> Bool {
 		let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-		guard let outgoing, !message.isEmpty else { return false }
+		guard let outgoing, !tokenRefused, !message.isEmpty else { return false }
 		append(speaker: "You", message)
 		outgoing.yield(message)
 		return true
+	}
+
+	private func save(token: String) {
+		self.token = token
+		tokenUnreadable = false
+		do {
+			try PairingToken.save(token)
+		} catch {
+			logger.error(
+				"Can't save the pairing token: \(String(describing: error), privacy: .public)"
+			)
+		}
 	}
 
 	private func append(speaker: String, _ message: String) {
@@ -139,6 +190,9 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 			)
 			statusLabel.text =
 				"Can't reach hud serve, retrying: \(error.localizedDescription)"
+		case .unavailable(let status):
+			logger.info("Retrying hud serve after \(status)")
+			statusLabel.text = "hud serve answered \(status), retrying."
 		}
 	}
 
@@ -147,6 +201,7 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 		logger.error("hud serve: \(String(describing: error), privacy: .public)")
 		switch error as? ServeClient.Failure {
 		case .wrongToken:
+			tokenRefused = true
 			statusLabel.text =
 				"hud serve refused the pairing token. Enter it again."
 		case .unexpectedAnswer(let status):
@@ -160,13 +215,12 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 
 	private func layout() {
 		addressField.placeholder = "http://100.x.y.z:4837"
-		addressField.text = UserDefaults.standard
-			.url(forKey: Self.addressKey)?.absoluteString
+		addressField.text = address?.absoluteString
 		addressField.keyboardType = .URL
 		addressField.returnKeyType = .go
 
 		tokenField.placeholder = "Pairing token"
-		tokenField.text = PairingToken.load()
+		tokenField.text = token
 		tokenField.isSecureTextEntry = true
 		tokenField.returnKeyType = .go
 

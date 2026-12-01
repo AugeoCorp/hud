@@ -8,7 +8,9 @@ final class StandInServer: URLProtocol {
 	enum Answer: Sendable {
 		case status(Int)
 		case message(server: String, number: Int, text: String)
-		case dropConnection
+		case fail(URLError.Code)
+		/// Never answers, as `hud serve` does while it holds a hear.
+		case hold
 	}
 
 	private struct Script {
@@ -24,6 +26,13 @@ final class StandInServer: URLProtocol {
 
 	static func answer(with answers: [Answer]) {
 		script.withLock { $0 = Script(answers: answers) }
+	}
+
+	/// Returns once `count` requests have arrived.
+	static func waitUntilAsked(times count: Int) async {
+		while asked.count < count {
+			await Task.yield()
+		}
 	}
 
 	static func configuration() -> URLSessionConfiguration {
@@ -57,11 +66,10 @@ final class StandInServer: URLProtocol {
 			]
 			let body = try! JSONSerialization.data(withJSONObject: message)
 			finish(status: 200, body: body)
-		case .dropConnection:
-			client?.urlProtocol(
-				self,
-				didFailWithError: URLError(.networkConnectionLost)
-			)
+		case .fail(let code):
+			client?.urlProtocol(self, didFailWithError: URLError(code))
+		case .hold:
+			break
 		}
 	}
 

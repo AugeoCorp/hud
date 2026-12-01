@@ -41,8 +41,18 @@ jobs:
         run: |
           simulator=$(
             xcrun simctl list devices available --json |
-              jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid'
+              jq -r '[
+                .devices
+                | to_entries[]
+                | select(.key | contains("SimRuntime.iOS-27-"))
+                | .value[]
+                | select(.name | startswith("iPhone"))
+              ][0].udid // empty'
           )
+          if [ -z "$simulator" ]; then
+            echo "::error::No available iPhone simulator with an iOS 27 runtime."
+            exit 1
+          fi
           xcodebuild test \
             -project HUD.xcodeproj \
             -scheme HUD \

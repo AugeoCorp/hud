@@ -58,6 +58,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>HUD loads its pages from your computer on the local network.</string>
+	<string>HUD reaches your computer on the local network to show its pages and talk to your coding agent.</string>
 </dict>
 </plist>

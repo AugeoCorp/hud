@@ -4,11 +4,13 @@ import Foundation
 /// The Operator says. A dropped connection is retried until it comes back, so
 /// a restart or a network change is only a pause. Nothing is lost or repeated:
 /// hearing advances its cursor only once an answer is in hand, and a reply is
-/// resent with the same id, which `hud serve` delivers once.
+/// resent with the same id, which `hud serve` delivers once. One hear at a
+/// time: two at once would both be answered with the same message.
 actor ServeClient {
 	enum Connection: Equatable, Sendable {
 		case connected
 		case retrying(URLError)
+		case unavailable(status: Int)
 	}
 
 	enum Failure: Error, Equatable {
@@ -21,7 +23,8 @@ actor ServeClient {
 	nonisolated let connections: AsyncStream<Connection>
 
 	private let address: URL
-	private let token: String
+	private var token: String
+	private let retryDelay: Duration
 	private let session: URLSession
 	private let connectionContinuation: AsyncStream<Connection>.Continuation
 	private var connection: Connection?
@@ -31,15 +34,27 @@ actor ServeClient {
 	// default 60 second timeout would fire just as it answers.
 	private static let hearTimeout: TimeInterval = 90
 	private static let replyTimeout: TimeInterval = 15
-	private static let retryDelay = Duration.seconds(1)
+	/// Failures a network change or a restart of `hud serve` can cause. The App
+	/// Transport Security refusal is here so the status line keeps showing why.
+	private static let transientErrors: Set<URLError.Code> = [
+		.notConnectedToInternet,
+		.networkConnectionLost,
+		.timedOut,
+		.cannotConnectToHost,
+		.cannotFindHost,
+		.dnsLookupFailed,
+		.appTransportSecurityRequiresSecureConnection,
+	]
 
 	init(
 		address: URL,
 		token: String,
+		retryDelay: Duration = .seconds(1),
 		configuration: URLSessionConfiguration = .ephemeral
 	) {
 		self.address = address
 		self.token = token
+		self.retryDelay = retryDelay
 		session = URLSession(configuration: configuration)
 		let (connections, continuation) = AsyncStream.makeStream(
 			of: Connection.self
@@ -49,7 +64,13 @@ actor ServeClient {
 	}
 
 	deinit {
+		session.invalidateAndCancel()
 		connectionContinuation.finish()
+	}
+
+	/// Sends `token` from now on, keeping what has been heard.
+	func change(token: String) {
+		self.token = token
 	}
 
 	/// Waits, for as long as it takes, for the next thing the agent says.
@@ -67,7 +88,7 @@ actor ServeClient {
 				query: query,
 				timeout: Self.hearTimeout
 			)
-			let (status, body) = try await exchange(request)
+			let (status, body) = try await exchange(request, accepting: [200, 204])
 			guard status == 200 else { continue }
 			guard
 				let spoken = try? JSONDecoder().decode(
@@ -75,6 +96,9 @@ actor ServeClient {
 					from: body
 				)
 			else { throw Failure.unreadableMessage }
+			guard spoken.number >= 1, !spoken.server.isEmpty else {
+				throw Failure.unexpectedAnswer(status: status)
+			}
 			cursor = Cursor(server: spoken.server, number: spoken.number)
 			return spoken.text
 		}
@@ -89,33 +113,46 @@ actor ServeClient {
 		)
 		request.httpMethod = "POST"
 		request.httpBody = Data(message.utf8)
-		_ = try await exchange(request)
+		_ = try await exchange(request, accepting: [204])
 	}
 
-	/// The status and body of the first whole answer to `request`.
+	/// The status and body of the first whole answer to `request` with one of
+	/// the `accepted` statuses.
 	private func exchange(
-		_ request: URLRequest
+		_ request: URLRequest,
+		accepting accepted: Set<Int>
 	) async throws -> (status: Int, body: Data) {
 		while true {
+			let problem: Connection
 			do {
 				let (body, response) = try await session.data(for: request)
 				guard let response = response as? HTTPURLResponse else {
 					throw URLError(.badServerResponse)
 				}
-				switch response.statusCode {
-				case 200..<300:
+				let status = response.statusCode
+				if accepted.contains(status) {
 					report(.connected)
-					return (response.statusCode, body)
-				case 401:
-					throw Failure.wrongToken
-				default:
-					throw Failure.unexpectedAnswer(status: response.statusCode)
+					return (status, body)
 				}
+				if status == 401 {
+					throw Failure.wrongToken
+				}
+				// A VPN gateway or proxy in front of `hud serve` answers 5xx when
+				// it can't reach it, which is the same as a dropped connection.
+				guard (500..<600).contains(status) else {
+					throw Failure.unexpectedAnswer(status: status)
+				}
+				problem = .unavailable(status: status)
 			} catch let error as URLError {
 				try Task.checkCancellation()
-				report(.retrying(error))
-				try await Task.sleep(for: Self.retryDelay)
+				if error.code == .cancelled {
+					throw CancellationError()
+				}
+				guard Self.transientErrors.contains(error.code) else { throw error }
+				problem = .retrying(error)
 			}
+			report(problem)
+			try await Task.sleep(for: retryDelay)
 		}
 	}
 

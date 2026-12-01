@@ -57,10 +57,11 @@ struct ServeClientTests {
 			#expect(second.query("after") == "1")
 		}
 
-		@Test("ends when its task is cancelled")
-		func endsWhenCancelled() async {
-			StandInServer.answer(with: [.status(204)])
+		@Test("ends when cancelled while hud serve holds the request")
+		func endsWhenCancelledInFlight() async {
+			StandInServer.answer(with: [.hold])
 			let hearing = Task { try await client.hear() }
+			await StandInServer.waitUntilAsked(times: 1)
 			hearing.cancel()
 
 			await #expect(throws: CancellationError.self) {
@@ -76,7 +77,7 @@ struct ServeClientTests {
 			func asksAgain() async throws {
 				StandInServer.answer(with: [
 					.message(server: "a", number: 1, text: "one"),
-					.dropConnection,
+					.fail(.networkConnectionLost),
 					.message(server: "a", number: 2, text: "two"),
 				])
 				_ = try await client.hear()
@@ -89,7 +90,7 @@ struct ServeClientTests {
 			@Test("reports retrying, then connected")
 			func reportsRetrying() async throws {
 				StandInServer.answer(with: [
-					.dropConnection,
+					.fail(.networkConnectionLost),
 					.message(server: "a", number: 1, text: "one"),
 				])
 				_ = try await client.hear()
@@ -105,26 +106,58 @@ struct ServeClientTests {
 				#expect(error.code == .networkConnectionLost)
 				#expect(reported.last == .connected)
 			}
+
+			@Test("ends when cancelled while waiting to retry")
+			func endsWhenCancelledWaitingToRetry() async {
+				let waiting = makeClient(retryDelay: .seconds(3600))
+				StandInServer.answer(with: [.fail(.networkConnectionLost)])
+				let hearing = Task { try await waiting.hear() }
+				for await _ in waiting.connections.prefix(1) {}
+				hearing.cancel()
+
+				await #expect(throws: CancellationError.self) {
+					try await hearing.value
+				}
+			}
+		}
+
+		@Suite("when hud serve can't be reached past a gateway")
+		struct WhenAGatewayAnswers {
+			let client = makeClient()
+
+			@Test("asks again")
+			func asksAgain() async throws {
+				StandInServer.answer(with: [
+					.status(502),
+					.message(server: "a", number: 1, text: "one"),
+				])
+
+				#expect(try await client.hear() == "one")
+				#expect(StandInServer.asked.count == 2)
+			}
 		}
 
 		@Suite("when hud serve restarts")
 		struct WhenHudServeRestarts {
 			let client = makeClient()
 
-			@Test("hears the new server's first message though its cursor is ahead")
-			func hearsTheNewServer() async throws {
+			@Test("asks the new server with its old cursor and hears its first message")
+			func asksWithTheOldCursor() async throws {
 				StandInServer.answer(with: [
 					.message(server: "old", number: 5, text: "before"),
-					.dropConnection,
+					.fail(.cannotConnectToHost),
 					.message(server: "new", number: 1, text: "after"),
 				])
 				_ = try await client.hear()
 
 				#expect(try await client.hear() == "after")
+				let askedNewServer = StandInServer.asked[2]
+				#expect(askedNewServer.query("server") == "old")
+				#expect(askedNewServer.query("after") == "5")
 			}
 
-			@Test("asks the new server for what comes after its first message")
-			func takesTheNewCursor() async throws {
+			@Test("follows the new server's numbering")
+			func followsTheNewNumbering() async throws {
 				StandInServer.answer(with: [
 					.message(server: "old", number: 5, text: "before"),
 					.message(server: "new", number: 1, text: "after"),
@@ -140,17 +173,65 @@ struct ServeClientTests {
 			}
 		}
 
-		@Suite("when hud serve sends something that isn't a message")
-		struct WhenTheMessageIsUnreadable {
+		@Suite("when hud serve answers with something unexpected")
+		struct WhenTheAnswerIsUnexpected {
 			let client = makeClient()
 
-			@Test("fails as unreadable")
-			func failsAsUnreadable() async {
+			@Test("fails on a status other than 200 or 204 without asking again")
+			func failsOnAnotherStatus() async {
+				StandInServer.answer(with: [.status(202)])
+
+				await #expect(throws: ServeClient.Failure.unexpectedAnswer(status: 202)) {
+					try await client.hear()
+				}
+				#expect(StandInServer.asked.count == 1)
+			}
+
+			@Test("fails on a body that isn't a message")
+			func failsOnAnUnreadableBody() async {
 				StandInServer.answer(with: [.status(200)])
 
 				await #expect(throws: ServeClient.Failure.unreadableMessage) {
 					try await client.hear()
 				}
+			}
+
+			@Test("fails on a message numbered below 1")
+			func failsOnABadNumber() async {
+				StandInServer.answer(with: [
+					.message(server: "a", number: 0, text: "zero")
+				])
+
+				await #expect(throws: ServeClient.Failure.unexpectedAnswer(status: 200)) {
+					try await client.hear()
+				}
+			}
+
+			@Test("fails on a message with no server id")
+			func failsOnAnEmptyServer() async {
+				StandInServer.answer(with: [
+					.message(server: "", number: 1, text: "nobody")
+				])
+
+				await #expect(throws: ServeClient.Failure.unexpectedAnswer(status: 200)) {
+					try await client.hear()
+				}
+			}
+		}
+
+		@Suite("when the request can't be made at all")
+		struct WhenTheRequestCantBeMade {
+			let client = makeClient()
+
+			@Test("fails without asking again")
+			func failsWithoutRetrying() async {
+				StandInServer.answer(with: [.fail(.unsupportedURL)])
+
+				let error = await #expect(throws: URLError.self) {
+					try await client.hear()
+				}
+				#expect(error?.code == .unsupportedURL)
+				#expect(StandInServer.asked.count == 1)
 			}
 		}
 	}
@@ -180,13 +261,25 @@ struct ServeClientTests {
 			#expect(ids[0] != ids[1])
 		}
 
+		@Test("doesn't count a 200 as delivered")
+		func refusesA200() async {
+			StandInServer.answer(with: [.status(200)])
+
+			await #expect(throws: ServeClient.Failure.unexpectedAnswer(status: 200)) {
+				try await client.reply("hello")
+			}
+		}
+
 		@Suite("when its answer is lost on the way")
 		struct WhenItsAnswerIsLost {
 			let client = makeClient()
 
 			@Test("sends it again with the same id")
 			func sendsAgainWithTheSameId() async throws {
-				StandInServer.answer(with: [.dropConnection, .status(204)])
+				StandInServer.answer(with: [
+					.fail(.networkConnectionLost),
+					.status(204),
+				])
 				try await client.reply("answer is lost")
 
 				let ids = StandInServer.asked.map { $0.query("id") }
@@ -200,17 +293,35 @@ struct ServeClientTests {
 	struct EveryRequest {
 		let client = makeClient()
 
-		@Test("carries the client header and the pairing token")
+		@Test("says it comes from the iOS app and carries the pairing token")
 		func carriesTheHeaders() async throws {
 			StandInServer.answer(with: [.status(204)])
 			try await client.reply("hello")
 
 			let sent = try #require(StandInServer.asked.first)
-			#expect(sent.value(forHTTPHeaderField: "x-hud-client") != nil)
+			#expect(sent.value(forHTTPHeaderField: "x-hud-client") == "ios")
 			#expect(
 				sent.value(forHTTPHeaderField: "Authorization")
 					== "Bearer pairing-token"
 			)
+		}
+
+		@Test("carries a changed token, still asking after what it heard")
+		func carriesAChangedToken() async throws {
+			StandInServer.answer(with: [
+				.message(server: "a", number: 1, text: "one"),
+				.message(server: "a", number: 2, text: "two"),
+			])
+			_ = try await client.hear()
+			await client.change(token: "new-token")
+			_ = try await client.hear()
+
+			let second = StandInServer.asked[1]
+			#expect(
+				second.value(forHTTPHeaderField: "Authorization")
+					== "Bearer new-token"
+			)
+			#expect(second.query("after") == "1")
 		}
 	}
 
@@ -238,27 +349,13 @@ struct ServeClientTests {
 			#expect(StandInServer.asked.count == 1)
 		}
 	}
-
-	@Suite("when hud serve answers with a status the app doesn't expect")
-	struct WhenTheStatusIsUnexpected {
-		let client = makeClient()
-
-		@Test("fails with that status after one request")
-		func failsWithTheStatus() async {
-			StandInServer.answer(with: [.status(400)])
-
-			await #expect(throws: ServeClient.Failure.unexpectedAnswer(status: 400)) {
-				try await client.hear()
-			}
-			#expect(StandInServer.asked.count == 1)
-		}
-	}
 }
 
-private func makeClient() -> ServeClient {
+private func makeClient(retryDelay: Duration = .zero) -> ServeClient {
 	ServeClient(
 		address: URL(string: "http://stand-in:4837")!,
 		token: "pairing-token",
+		retryDelay: retryDelay,
 		configuration: StandInServer.configuration()
 	)
 }

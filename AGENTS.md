@@ -139,11 +139,11 @@ computer. This Next.js app serves the HUD pages. A thin native app on the phone
 (`ios/`, Android later) shows them full screen on XR glasses plugged in over
 USB-C, and the phone screen is the remote.
 
-- **The page owns everything you see; the app owns the link.** The native apps
-  put a web view on the glasses, remember addresses, pass input through, and
-  hold the conversation with `hud serve` (and, later, the audio), because voice
-  has to work without the HUD. Don't add features to them that the page could
-  do; every native line gets written twice.
+- **The page owns everything you see; the app owns the conversation with
+  `hud serve`.** The native apps put a web view on the glasses, remember
+  addresses, pass input through, and hold that conversation (and, later, the
+  audio), because voice has to work without the HUD. Don't add features to them
+  that the page could do; every native line gets written twice.
 - **3D is layers.** `StereoStage` draws the page once per eye when the viewport
   is Full SBS (32:9), and `Layer` shifts each plane by its depth. Text people
   read sits at depth 0; use depth for panels, status and alerts.
