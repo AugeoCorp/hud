@@ -86,8 +86,8 @@ export async function session(
 	}
 }
 
-// Always a fork: the conversation may still be open at a terminal, and two
-// processes writing to one conversation silently drop one side's turns.
+// Resumes in place, on the assumption that the conversation isn't open
+// anywhere else. If it is, each process silently drops the other's turns.
 function pickupFlags({ continue: continueLast, resume }: Pickup) {
 	if (continueLast && resume !== undefined) {
 		throw new Error("Give --continue or --resume, not both.");
@@ -96,9 +96,9 @@ function pickupFlags({ continue: continueLast, resume }: Pickup) {
 		throw new Error("--resume needs a session id.");
 	}
 	if (continueLast) {
-		return ["--continue", "--fork-session"];
+		return ["--continue"];
 	}
-	return resume === undefined ? [] : ["--resume", resume, "--fork-session"];
+	return resume === undefined ? [] : ["--resume", resume];
 }
 
 async function passMessagesOn(

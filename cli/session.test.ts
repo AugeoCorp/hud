@@ -80,18 +80,14 @@ describe("session()", () => {
 			expect(await argumentsGiven({})).toEqual([]);
 		});
 
-		it("carries on the most recent as a fork", async () => {
-			expect(await argumentsGiven({ continue: true })).toEqual([
-				"--continue",
-				"--fork-session",
-			]);
+		it("carries on the most recent in place", async () => {
+			expect(await argumentsGiven({ continue: true })).toEqual(["--continue"]);
 		});
 
-		it("carries on the one with the given id as a fork", async () => {
+		it("carries on the one with the given id in place", async () => {
 			expect(await argumentsGiven({ resume: "abc-123" })).toEqual([
 				"--resume",
 				"abc-123",
-				"--fork-session",
 			]);
 		});
 
