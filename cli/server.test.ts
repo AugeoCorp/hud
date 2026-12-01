@@ -121,6 +121,10 @@ describe("startServer()", () => {
 
 			expect(response.status).toBe(204);
 		});
+	});
+
+	describe("with a long hold", () => {
+		beforeEach(() => start(10_000));
 
 		it("does not lose a message to a GET that gave up", async () => {
 			await call(toOperatorPath, { signal: AbortSignal.timeout(20) }).catch(
@@ -131,10 +135,6 @@ describe("startServer()", () => {
 
 			expect(await response.text()).toBe("after");
 		});
-	});
-
-	describe("with a long hold", () => {
-		beforeEach(() => start(10_000));
 
 		it("gives a waiting GET the message posted while it waits", async () => {
 			const waiting = call(fromOperatorPath);

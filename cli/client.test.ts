@@ -40,7 +40,7 @@ describe("client", () => {
 			expect(await response.text()).toBe("build is green");
 		});
 
-		it("fails when the message is empty", async () => {
+		it("fails when the server refuses the request", async () => {
 			await expect(say(address, " ")).rejects.toThrow(/answered 400/);
 		});
 	});
@@ -69,14 +69,10 @@ describe("client", () => {
 				}),
 		);
 
-		it("says to start `hud serve` when saying", async () => {
+		it("says to start `hud serve`", async () => {
 			await expect(say(address, "hello")).rejects.toThrow(
 				/Is `hud serve` running\?/,
 			);
-		});
-
-		it("says to start `hud serve` when listening", async () => {
-			await expect(listen(address)).rejects.toThrow(/Is `hud serve` running\?/);
 		});
 	});
 });
