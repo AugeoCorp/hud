@@ -78,12 +78,22 @@ const sessionCommand = defineCommand({
 		description:
 			"Run a headless Claude Code session here and talk to it through hud serve",
 	},
-	run: () => {
+	args: {
+		continue: {
+			type: "boolean",
+			description: "Carry on the most recent conversation in this directory",
+		},
+		resume: {
+			type: "string",
+			description: "Carry on the conversation with this session id",
+		},
+	},
+	run: ({ args }) => {
 		const stop = new AbortController();
 		process.once("SIGINT", () => stop.abort());
 		process.once("SIGTERM", () => stop.abort());
 		return reportFailure(async () =>
-			session(address, await readToken(file), stop.signal),
+			session(address, await readToken(file), stop.signal, args),
 		);
 	},
 });

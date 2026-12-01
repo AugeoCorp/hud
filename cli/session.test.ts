@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Phone, say } from "./client.ts";
 import { clientHeader, fromOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
-import { session } from "./session.ts";
+import { type Pickup, session } from "./session.ts";
 import { bearer, testToken } from "./token.test.support.ts";
 
 const standIn = {
@@ -50,8 +50,8 @@ describe("session()", () => {
 		server.close();
 	});
 
-	function startSession(command = standIn) {
-		running = session(address, testToken, stop.signal, command);
+	function startSession(command = standIn, pickup: Pickup = {}) {
+		running = session(address, testToken, stop.signal, pickup, command);
 		// A failure is checked by the test that expects it.
 		running.catch(() => {});
 	}
@@ -100,6 +100,64 @@ describe("session()", () => {
 				"heard hello",
 				"heard again",
 			]);
+		});
+	});
+
+	describe("when told to pick up a conversation", () => {
+		const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+		async function argumentsGiven(pickup: Pickup) {
+			startSession(standIn, pickup);
+			await operatorSays("arguments");
+			return JSON.parse((await phoneHears()) ?? "");
+		}
+
+		it("carries on the most recent in place", async () => {
+			expect(await argumentsGiven({ continue: true })).toEqual([
+				"--permission-mode",
+				"auto",
+				"--continue",
+			]);
+		});
+
+		it("carries on the one with the given id in place", async () => {
+			expect(await argumentsGiven({ resume: id })).toEqual([
+				"--permission-mode",
+				"auto",
+				`--resume=${id}`,
+			]);
+		});
+
+		it("refuses both at once", async () => {
+			startSession(standIn, { continue: true, resume: id });
+
+			await expect(running).rejects.toThrow(
+				"Give --continue or --resume, not both.",
+			);
+		});
+
+		it.each([
+			["an empty string", ""],
+			["a blank string", " "],
+			["text that isn't a UUID", "abc-123"],
+			["a UUID with something after it", `${id}\n--print`],
+		])("refuses %s as an id", async (_title, resume) => {
+			startSession(standIn, { resume });
+
+			await expect(running).rejects.toThrow(
+				"--resume needs a session id, which is a UUID.",
+			);
+		});
+
+		it("refuses an id that starts with a dash, without starting `claude`", async () => {
+			startSession(
+				{ program: "hud-test-no-such-program", programArguments: [] },
+				{ resume: "--dangerously-skip-permissions" },
+			);
+
+			await expect(running).rejects.toThrow(
+				"--resume needs a session id, which is a UUID.",
+			);
 		});
 	});
 
@@ -236,11 +294,31 @@ describe("session()", () => {
 			stop.abort();
 
 			await expect(
-				session(address, testToken, stop.signal, {
-					program: "hud-test-no-such-program",
-					programArguments: [],
-				}),
+				session(
+					address,
+					testToken,
+					stop.signal,
+					{},
+					{
+						program: "hud-test-no-such-program",
+						programArguments: [],
+					},
+				),
 			).resolves.toBeUndefined();
+		});
+
+		it("still refuses a pickup that makes no sense", async () => {
+			stop.abort();
+
+			await expect(
+				session(
+					address,
+					testToken,
+					stop.signal,
+					{ resume: "not-a-uuid" },
+					standIn,
+				),
+			).rejects.toThrow(/needs a session id/);
 		});
 	});
 
@@ -293,7 +371,7 @@ describe("session()", () => {
 
 	describe("with a token the server doesn't know", () => {
 		beforeEach(() => {
-			running = session(address, "not-the-token", stop.signal, standIn);
+			running = session(address, "not-the-token", stop.signal, {}, standIn);
 			running.catch(() => {});
 		});
 

@@ -21,26 +21,35 @@ const claudeCommand = {
 	],
 };
 
+/** Which conversation to carry on. With neither, a new one starts. */
+export type Pickup = { continue?: boolean; resume?: string };
+
 /**
  * Runs a headless Claude Code session in the current directory. What The
  * Operator says goes in as messages, and the text each turn ends with is said
  * back. Resolves after `stop` aborts and the session has finished its current
  * turn, and said what it ended with. Returns at once if `stop` has already
  * aborted. Rejects if `claude` can't start or exits by itself, or if `hud serve`
- * can't be reached, in which case it ends `claude` first.
+ * can't be reached, in which case it ends `claude` first. Refuses, without
+ * starting `claude`, a `pickup` that asks for both `continue` and `resume`, or
+ * whose `resume` isn't a UUID, even when `stop` has already aborted.
  */
 export async function session(
 	address: string,
 	token: string,
 	stop: AbortSignal,
+	pickup: Pickup,
 	{ program, programArguments } = claudeCommand,
 ) {
+	const pickupArguments = pickupFlags(pickup);
 	if (stop.aborted) {
 		return;
 	}
-	const child = spawn(program, [...programArguments, ...permissionArguments], {
-		stdio: ["pipe", "pipe", "inherit"],
-	});
+	const child = spawn(
+		program,
+		[...programArguments, ...permissionArguments, ...pickupArguments],
+		{ stdio: ["pipe", "pipe", "inherit"] },
+	);
 	// A write after `claude` has gone is reported through its exit instead.
 	child.stdin.on("error", () => {});
 	const closeInput = () => child.stdin.end();
@@ -99,6 +108,26 @@ export async function session(
 			await exited.catch(() => {});
 		}
 	}
+}
+
+const uuidPattern =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Resumes in place, on the assumption that the conversation isn't open
+// anywhere else. If it is, each process silently drops the other's turns.
+// The id goes in one argument with its flag, so one starting with `-` can't be
+// read as an option.
+function pickupFlags({ continue: continueLast, resume }: Pickup) {
+	if (continueLast && resume !== undefined) {
+		throw new Error("Give --continue or --resume, not both.");
+	}
+	if (resume !== undefined && !uuidPattern.test(resume)) {
+		throw new Error("--resume needs a session id, which is a UUID.");
+	}
+	if (continueLast) {
+		return ["--continue"];
+	}
+	return resume === undefined ? [] : [`--resume=${resume}`];
 }
 
 async function passMessagesOn(
