@@ -36,3 +36,24 @@ jobs:
           -scheme HUD
           -destination "generic/platform=iOS"
           CODE_SIGNING_ALLOWED=NO
+
+      - name: Test
+        run: |
+          simulator=$(
+            xcrun simctl list devices available --json |
+              jq -r '[
+                .devices
+                | to_entries[]
+                | select(.key | contains("SimRuntime.iOS-27-"))
+                | .value[]
+                | select(.name | startswith("iPhone"))
+              ][0].udid // empty'
+          )
+          if [ -z "$simulator" ]; then
+            echo "::error::No available iPhone simulator with an iOS 27 runtime."
+            exit 1
+          fi
+          xcodebuild test \
+            -project HUD.xcodeproj \
+            -scheme HUD \
+            -destination "id=$simulator"
