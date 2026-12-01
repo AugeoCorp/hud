@@ -385,16 +385,25 @@ describe("startServer()", () => {
 			});
 		});
 
-		describe("when the agent dies partway through a long answer", () => {
+		describe("when the agent hangs up before its answer goes out", () => {
+			beforeEach(() => {
+				let stalled = false;
+				server.on("request", (request) => {
+					if (request.method === "GET" && !stalled) {
+						stalled = true;
+						// Nothing written to this listener reaches the wire, as when it
+						// hangs up before the server's answer is on its way.
+						request.socket.write = () => true;
+					}
+				});
+			});
+
 			it("gives the message to the next listener", async () => {
-				// Longer than the socket buffers on both ends hold, so the answer
-				// can't finish going out while nobody reads it.
-				const longMessage = "x".repeat(16 * 1024 * 1024);
 				const listening = await askAndDie(fromOperatorPath);
-				await report(longMessage);
+				await report("hello");
 				await listening.die();
 
-				expect(await (await listen()).text()).toBe(longMessage);
+				expect(await (await listen()).text()).toBe("hello");
 			});
 		});
 	});
