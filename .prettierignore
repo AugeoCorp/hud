@@ -11,3 +11,6 @@
 
 # Don't ignore directories (needed for pattern matching to work)
 !*/
+
+# Synced from seanhealy/namshub and replaced whole on each update
+.claude/skills/ns-*/
