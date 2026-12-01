@@ -2,12 +2,12 @@ import { defineCommand, runMain } from "citty";
 
 import { chat } from "./chat.ts";
 import { listen, say } from "./client.ts";
-import { port } from "./protocol.ts";
+import { loopbackAddress, port } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import { session } from "./session.ts";
 import { loadToken, readToken, tokenFile } from "./token.ts";
 
-const address = `http://127.0.0.1:${port}`;
+const address = `http://${loopbackAddress}:${port}`;
 const file = tokenFile();
 // Under the five minutes Node's fetch waits for an answer before giving up.
 const holdMilliseconds = 60_000;
@@ -17,11 +17,19 @@ const serve = defineCommand({
 		name: "serve",
 		description: "Carry messages between the agent and the phone",
 	},
-	run: () =>
+	args: {
+		host: {
+			type: "string",
+			description:
+				"The address to listen on: a VPN interface's address, or 0.0.0.0 for every interface",
+			default: loopbackAddress,
+		},
+	},
+	run: ({ args }) =>
 		reportFailure(async () => {
 			const token = await loadToken(file);
-			await startServer({ port, holdMilliseconds, token });
-			console.log(`hud is listening on port ${port}, on all interfaces`);
+			await startServer({ port, holdMilliseconds, token, host: args.host });
+			console.log(`hud is listening on ${args.host}, port ${port}`);
 			console.log(`Pairing token: ${token}`);
 			console.log(`It is kept in ${file}`);
 		}),

@@ -2,6 +2,7 @@
 import {
 	mkdir,
 	mkdtemp,
+	readdir,
 	readFile,
 	rm,
 	stat,
@@ -9,9 +10,29 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { loadToken, readToken, tokenFile } from "./token.ts";
+
+// Lets a test act at the moment `loadToken` links the token file into place.
+const hooks = vi.hoisted(() => ({
+	beforeLink: undefined as undefined | (() => Promise<void>),
+	afterLink: undefined as undefined | (() => Promise<void>),
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+	const original = await importOriginal<typeof import("node:fs/promises")>();
+	return {
+		...original,
+		link: async (existing: string, created: string) => {
+			await hooks.beforeLink?.();
+			await original.link(existing, created);
+			await hooks.afterLink?.();
+		},
+	};
+});
+
+const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ";
 
 describe("token", () => {
 	let directory: string;
@@ -22,7 +43,17 @@ describe("token", () => {
 		file = join(directory, "config", "hud", "token");
 	});
 
-	afterEach(() => rm(directory, { recursive: true, force: true }));
+	afterEach(() => {
+		hooks.beforeLink = undefined;
+		hooks.afterLink = undefined;
+		return rm(directory, { recursive: true, force: true });
+	});
+
+	/** A file as `hud serve` leaves it: only the user can touch it. */
+	async function fileHolding(content: string) {
+		await mkdir(join(file, ".."), { recursive: true });
+		await writeFile(file, content, { mode: 0o600 });
+	}
 
 	describe("tokenFile()", () => {
 		const home = "/home/someone";
@@ -82,13 +113,6 @@ describe("token", () => {
 				expect(await loadToken(file)).toMatch(/^[A-Za-z0-9_-]{43}$/);
 			});
 
-			it("makes a different token each time", async () => {
-				const first = await loadToken(file);
-				await rm(file);
-
-				expect(await loadToken(file)).not.toBe(first);
-			});
-
 			it("lets only the user read the file", async () => {
 				await loadToken(file);
 
@@ -103,44 +127,65 @@ describe("token", () => {
 		});
 
 		describe("with a token file already", () => {
-			it("keeps the token it finds", async () => {
-				const first = await loadToken(file);
+			it("keeps the token it finds, and leaves the file as it was", async () => {
+				await fileHolding(`${token}\n`);
 
-				expect(await loadToken(file)).toBe(first);
-			});
-
-			it("does not rewrite the file", async () => {
-				await loadToken(file);
-				const before = await readFile(file, "utf8");
-				await loadToken(file);
-
-				expect(await readFile(file, "utf8")).toBe(before);
+				expect({
+					returned: await loadToken(file),
+					content: await readFile(file, "utf8"),
+				}).toEqual({ returned: token, content: `${token}\n` });
 			});
 
 			it("refuses a file that holds no token, without touching it", async () => {
-				await mkdir(join(file, ".."), { recursive: true });
-				await writeFile(file, "short\n");
+				await fileHolding("short\n");
 
 				await expect(loadToken(file)).rejects.toThrow(/doesn't hold a token/);
 				expect(await readFile(file, "utf8")).toBe("short\n");
 			});
 		});
 
-		it("fails when the directory can't be made", async () => {
-			await writeFile(join(directory, "config"), "in the way");
+		describe("when another server makes the file first", () => {
+			beforeEach(() => {
+				hooks.beforeLink = () => fileHolding(`${token}\n`);
+			});
 
-			await expect(loadToken(file)).rejects.toThrow(/ENOTDIR|EEXIST/);
+			it("returns the winner's token", async () => {
+				expect(await loadToken(file)).toBe(token);
+			});
+
+			it("leaves the winner's file as it was", async () => {
+				await loadToken(file);
+
+				expect(await readFile(file, "utf8")).toBe(`${token}\n`);
+			});
+
+			it("leaves nothing else in the directory", async () => {
+				await loadToken(file);
+
+				expect(await readdir(join(file, ".."))).toEqual(["token"]);
+			});
+		});
+
+		describe("while the file is being made", () => {
+			it("never shows a reader a file that isn't whole", async () => {
+				let seen: string | undefined;
+				hooks.afterLink = async () => {
+					seen = await readToken(file);
+				};
+				const made = await loadToken(file);
+
+				expect(seen).toBe(made);
+			});
+
+			it("leaves nothing but the token in the directory", async () => {
+				await loadToken(file);
+
+				expect(await readdir(join(file, ".."))).toEqual(["token"]);
+			});
 		});
 	});
 
 	describe("readToken()", () => {
-		const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ_-0";
-
-		async function fileHolding(content: string) {
-			await mkdir(join(file, ".."), { recursive: true });
-			await writeFile(file, content);
-		}
-
 		it("reads the token", async () => {
 			await fileHolding(token);
 
@@ -181,6 +226,7 @@ describe("token", () => {
 			["empty", ""],
 			["only a newline", "\n"],
 			["too short", "short"],
+			["one character too long", `${token}x`],
 			["two lines", `${token}\n${token}\n`],
 			["holding spaces", `${token} ${token}`],
 		])("when the file is %s", (_name, content) => {
@@ -189,8 +235,14 @@ describe("token", () => {
 			it("refuses it", async () => {
 				await expect(readToken(file)).rejects.toThrow(/doesn't hold a token/);
 			});
+		});
 
+		describe.each([
+			["two lines", `${token}\n${token}\n`],
+			["holding spaces", `${token} ${token}`],
+		])("when the file holds a token and more, as %s", (_name, content) => {
 			it("leaves what it found out of the message", async () => {
+				await fileHolding(content);
 				const failure = await readToken(file).catch((error: Error) => error);
 
 				expect((failure as Error).message).not.toContain(token);

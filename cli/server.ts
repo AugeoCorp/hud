@@ -5,7 +5,6 @@ import {
 	type Server,
 	type ServerResponse,
 } from "node:http";
-import { text } from "node:stream/consumers";
 
 import { Mailbox } from "./mailbox.ts";
 import { Outbox } from "./outbox.ts";
@@ -14,6 +13,8 @@ import {
 	clientHeader,
 	fromOperatorPath,
 	idParameter,
+	loopbackAddress,
+	maxMessageBytes,
 	type SpokenMessage,
 	serverParameter,
 	toOperatorPath,
@@ -34,17 +35,21 @@ const validNumber = /^\d{1,15}$/;
  * carries a `server` id, new on each start. A cursor from another server id
  * counts as no cursor, and the phone starts again from the first message.
  *
- * Listens on all interfaces, so every request must carry `token` as a bearer
- * token, localhost included. Nothing else is checked before that.
+ * Listens on `host`, which is loopback unless the caller says otherwise, and
+ * every request must carry `token` as a bearer token, localhost included.
+ * Nothing else is checked before that. A message over `maxMessageBytes` is
+ * answered 413 and the rest of its body is not read.
  */
 export function startServer({
 	port,
 	holdMilliseconds,
 	token,
+	host = loopbackAddress,
 }: {
 	port: number;
 	holdMilliseconds: number;
 	token: string;
+	host?: string;
 }): Promise<Server> {
 	const serverId = randomUUID();
 	const tokenDigest = digest(token);
@@ -108,7 +113,13 @@ export function startServer({
 
 	function handle(request: IncomingMessage, response: ServerResponse) {
 		if (!isAuthorized(request, tokenDigest)) {
-			return respond(response, 401, "Send the token as a bearer token.");
+			return respond(
+				response,
+				401,
+				"Send the token as a bearer token.",
+				"text/plain; charset=utf-8",
+				{ "www-authenticate": "Bearer" },
+			);
 		}
 		const path = new URL(request.url ?? "", "http://127.0.0.1").pathname;
 		if (path !== toOperatorPath && path !== fromOperatorPath) {
@@ -124,7 +135,7 @@ export function startServer({
 	const server = createServer(handle);
 	return new Promise((resolve, reject) => {
 		server.once("error", reject);
-		server.listen(port, () => resolve(server));
+		server.listen(port, host, () => resolve(server));
 	});
 }
 
@@ -154,11 +165,24 @@ function readCursor(parameters: URLSearchParams, serverId: string) {
 	return parameters.get(serverParameter) === serverId ? Number(after) : 0;
 }
 
-/** The trimmed body, or `undefined` once it has answered or been hung up on. */
+/**
+ * The trimmed body, or `undefined` once it has answered or been hung up on.
+ * Past `maxMessageBytes` it answers 413 and closes the connection.
+ */
 async function readMessage(request: IncomingMessage, response: ServerResponse) {
-	const body = await text(request).catch(() => undefined);
+	const body = await readBody(request);
 	if (body === undefined) {
 		return; // The sender hung up mid-body; there is nobody to answer.
+	}
+	if (body === tooLarge) {
+		respond(
+			response,
+			413,
+			`A message can be at most ${maxMessageBytes} bytes.`,
+			"text/plain; charset=utf-8",
+			{ connection: "close" },
+		);
+		return;
 	}
 	const message = body.trim();
 	if (!message) {
@@ -166,6 +190,30 @@ async function readMessage(request: IncomingMessage, response: ServerResponse) {
 		return;
 	}
 	return message;
+}
+
+const tooLarge = Symbol("tooLarge");
+
+// Stops reading at the first chunk that crosses the limit, so what is held
+// never grows past it by more than one chunk.
+function readBody(request: IncomingMessage) {
+	return new Promise<string | typeof tooLarge | undefined>((resolve) => {
+		const chunks: Buffer[] = [];
+		let size = 0;
+		request.on("data", (chunk: Buffer) => {
+			size += chunk.length;
+			if (size > maxMessageBytes) {
+				request.removeAllListeners("data");
+				request.pause();
+				resolve(tooLarge);
+				return;
+			}
+			chunks.push(chunk);
+		});
+		request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+		request.on("error", () => resolve(undefined));
+		request.on("close", () => resolve(undefined));
+	});
 }
 
 function holdSignal(response: ServerResponse, holdMilliseconds: number) {
@@ -182,7 +230,8 @@ function respond(
 	status: number,
 	body?: string,
 	contentType = "text/plain; charset=utf-8",
+	headers: Record<string, string> = {},
 ) {
-	response.writeHead(status, { "content-type": contentType });
+	response.writeHead(status, { "content-type": contentType, ...headers });
 	response.end(body);
 }

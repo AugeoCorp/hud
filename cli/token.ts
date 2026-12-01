@@ -1,11 +1,12 @@
-import { randomBytes } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-// What `makeToken` produces: 32 bytes as base64url. Anything shorter or odder
-// in the file is refused, so a hand-edited short word can't become the token.
-const validToken = /^[A-Za-z0-9_-]{43,}$/;
+// What `makeToken` produces: 32 bytes as 43 base64url characters. Anything
+// else in the file is refused, so a hand-edited short word can't become the
+// token.
+const validToken = /^[A-Za-z0-9_-]{43}$/;
 
 /** Where the token lives: in the user's config directory, as `hud/token`. */
 export function tokenFile({
@@ -22,19 +23,28 @@ export function tokenFile({
 
 /**
  * For `hud serve`: the token in `file`, made first if there is no file. The
- * file is created exclusively, so two servers starting together agree.
+ * token is written to a temporary file in the same directory and linked into
+ * place, so `file` never exists half written, and two servers starting
+ * together end up reading the same winner's file.
  */
 export async function loadToken(file: string) {
 	await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-	await writeFile(file, `${makeToken()}\n`, { mode: 0o600, flag: "wx" }).catch(
-		(error: NodeJS.ErrnoException) => {
-			if (error.code !== "EEXIST") {
-				throw new Error(
-					`Can't write the token file at ${file}: ${error.code ?? "unknown error"}.`,
-				);
-			}
-		},
-	);
+	const temporary = join(dirname(file), `.token.${randomUUID()}`);
+	try {
+		await writeFile(temporary, `${makeToken()}\n`, {
+			mode: 0o600,
+			flag: "wx",
+		});
+		await link(temporary, file);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+			throw new Error(
+				`Can't write the token file at ${file}: ${(error as NodeJS.ErrnoException).code ?? "unknown error"}.`,
+			);
+		}
+	} finally {
+		await rm(temporary, { force: true });
+	}
 	return readToken(file);
 }
 
