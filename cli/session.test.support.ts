@@ -33,6 +33,17 @@ lines.on("line", (line) => {
 		});
 		return;
 	}
+	if (content === "hold") {
+		// Holds its turn open, ignoring the input closing, until it is signalled.
+		print({ type: "result", subtype: "success", result: `pid ${process.pid}` });
+		const keepAlive = setInterval(() => {}, 1000);
+		process.once("SIGUSR1", () => {
+			clearInterval(keepAlive);
+			print({ type: "result", subtype: "success", result: "heard hold" });
+			process.exit();
+		});
+		return;
+	}
 	if (content === "odd") {
 		["[]", "null", "42", '"result"'].forEach((text) => {
 			process.stdout.write(`${text}\n`);

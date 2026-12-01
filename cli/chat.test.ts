@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { chat } from "./chat.ts";
 import { listen, say } from "./client.ts";
+import { clientHeader, fromOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import { testToken } from "./token.test.support.ts";
 
@@ -113,6 +114,70 @@ describe("chat()", () => {
 
 			expect(written.toString()).toBe("after\n");
 		});
+	});
+
+	describe("when the server is down while input ends", () => {
+		let finished: boolean;
+		let port: number;
+
+		beforeEach(async () => {
+			finished = false;
+			port = (server.address() as AddressInfo).port;
+			chatting = chat(address, testToken, input, output);
+			await say(address, testToken, "before");
+			await once(output, "data");
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+			chatting.then(() => {
+				finished = true;
+			});
+		});
+
+		afterEach(() => {
+			vi.restoreAllMocks();
+		});
+
+		it("delivers the lines typed meanwhile, in order and once each, then finishes", async () => {
+			const attempts = vi.spyOn(globalThis, "fetch");
+			input.end("first\nsecond\n");
+			await vi.waitFor(() => expect(postAttempts(attempts)).toBeGreaterThan(1));
+			const finishedWhileDown = finished;
+			server = await startServer({
+				port,
+				holdMilliseconds: 20,
+				token: testToken,
+			});
+			// A pooled connection to the old server can fail one call, as above.
+			const heard = [
+				await vi.waitFor(() => listen(address, testToken)),
+				await vi.waitFor(() => listen(address, testToken)),
+			];
+			await chatting;
+
+			expect([finishedWhileDown, heard, await nothingMore()]).toEqual([
+				false,
+				["first", "second"],
+				204,
+			]);
+		});
+
+		function postAttempts(attempts: { mock: { calls: unknown[][] } }) {
+			return attempts.mock.calls.filter(
+				([url, options]) =>
+					String(url).includes(fromOperatorPath) &&
+					(options as RequestInit | undefined)?.method === "POST",
+			).length;
+		}
+
+		async function nothingMore() {
+			const response = await fetch(`${address}${fromOperatorPath}`, {
+				headers: {
+					[clientHeader]: "test",
+					authorization: `Bearer ${testToken}`,
+				},
+			});
+			return response.status;
+		}
 	});
 
 	describe("without a server running", () => {

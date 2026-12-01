@@ -81,6 +81,24 @@ describe("startServer()", () => {
 		});
 	}
 
+	/** Sends one request line as is, and returns the status line it gets back. */
+	function sendRaw(requestLine: string, authorization?: string) {
+		const { port } = server.address() as AddressInfo;
+		return new Promise<string>((resolve) => {
+			const socket = connect(port, "127.0.0.1", () => {
+				socket.write(
+					`${requestLine}\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n${authorization ? `authorization: ${authorization}\r\n` : ""}Connection: close\r\n\r\n`,
+				);
+			});
+			let received = "";
+			socket.on("data", (chunk) => {
+				received += chunk.toString();
+			});
+			socket.on("error", () => undefined);
+			socket.on("close", () => resolve(received.split("\r\n")[0]));
+		});
+	}
+
 	/** Asks the way the phone does, then dies before reading any answer. */
 	function askAndDie(query: string) {
 		const { port } = server.address() as AddressInfo;
@@ -501,6 +519,22 @@ describe("startServer()", () => {
 			const response = await say("after");
 
 			expect(response.status).toBe(204);
+		});
+
+		it("answers a request target that is not a URL with 401 when there is no token", async () => {
+			const status = await sendRaw("GET //[ HTTP/1.1");
+
+			expect(status).toBe("HTTP/1.1 401 Unauthorized");
+		});
+
+		it("answers a request target that is not a URL with 400 when there is a token, and keeps serving", async () => {
+			const status = await sendRaw("GET //[ HTTP/1.1", bearer());
+			const response = await say("after");
+
+			expect([status, response.status]).toEqual([
+				"HTTP/1.1 400 Bad Request",
+				204,
+			]);
 		});
 	});
 

@@ -121,7 +121,10 @@ export function startServer({
 				{ "www-authenticate": "Bearer" },
 			);
 		}
-		const path = new URL(request.url ?? "", "http://127.0.0.1").pathname;
+		const path = pathOf(request);
+		if (path === undefined) {
+			return respond(response, 400, "The request target is not a URL.");
+		}
 		if (path !== toOperatorPath && path !== fromOperatorPath) {
 			return respond(response, 404);
 		}
@@ -150,6 +153,11 @@ function isAuthorized(request: IncomingMessage, tokenDigest: Buffer) {
 // needs and which keeps the token's length out of the timing.
 function digest(value: string) {
 	return createHash("sha256").update(value).digest();
+}
+
+/** The path asked for, or `undefined` if the request target won't parse. */
+function pathOf(request: IncomingMessage) {
+	return URL.parse(request.url ?? "", "http://127.0.0.1")?.pathname;
 }
 
 function parametersOf(request: IncomingMessage) {
