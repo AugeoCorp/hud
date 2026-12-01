@@ -82,7 +82,7 @@ export class Phone {
 				return;
 			}
 			if (!this.#reachedServer) {
-				throw new Error(`Can't reach ${url}. Is \`hud serve\` running?`);
+				throw unreachable(url);
 			}
 			await sleep(retryMilliseconds, undefined, {
 				signal: options.signal ?? undefined,
@@ -94,10 +94,7 @@ export class Phone {
 /** The whole answer, or `undefined` if the connection failed on the way. */
 async function attempt(url: string, options: RequestInit) {
 	try {
-		const response = await fetch(url, {
-			...options,
-			headers: { [clientHeader]: "cli" },
-		});
+		const response = await send(url, options);
 		return {
 			ok: response.ok,
 			status: response.status,
@@ -118,16 +115,25 @@ async function waitForMessage(url: string): Promise<string> {
 }
 
 async function request(url: string, options: RequestInit) {
-	const response = await fetch(url, {
-		...options,
-		headers: { [clientHeader]: "cli" },
-	}).catch((cause: unknown) => {
-		throw new Error(`Can't reach ${url}. Is \`hud serve\` running?`, {
-			cause,
-		});
-	});
+	const response = await send(url, options);
 	if (!response.ok) {
 		throw new Error(`${url} answered ${response.status}.`);
 	}
 	return response;
+}
+
+/** Every request to `hud serve` goes through here. */
+function send(url: string, options: RequestInit) {
+	return fetch(url, {
+		...options,
+		headers: { [clientHeader]: "cli" },
+	}).catch((cause: unknown) => {
+		throw unreachable(url, cause);
+	});
+}
+
+function unreachable(url: string, cause?: unknown) {
+	return new Error(`Can't reach ${url}. Is \`hud serve\` running?`, {
+		cause,
+	});
 }

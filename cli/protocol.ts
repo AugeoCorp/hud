@@ -8,15 +8,11 @@ export const fromOperatorPath = "/from-operator";
 // pages open in a browser on this machine from speaking as The Operator.
 export const clientHeader = "x-hud-client";
 
-// Query parameters. The phone asks `GET /to-operator?server=…&after=…` and
-// reports `POST /from-operator?id=…`.
 export const serverParameter = "server";
 export const afterParameter = "after";
 export const idParameter = "id";
 
+export type NumberedMessage = { number: number; text: string };
+
 /** The JSON body of a 200 from `GET /to-operator`. */
-export type SpokenMessage = {
-	server: string;
-	number: number;
-	text: string;
-};
+export type SpokenMessage = NumberedMessage & { server: string };

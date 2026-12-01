@@ -1,4 +1,4 @@
-export type NumberedMessage = { number: number; text: string };
+import type { NumberedMessage } from "./protocol.ts";
 
 /**
  * Messages for one reader who might not receive what was sent. Each message
