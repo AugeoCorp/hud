@@ -6,6 +6,7 @@ import { Phone, say } from "./client.ts";
 import { clientHeader, fromOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import { session } from "./session.ts";
+import { bearer, testToken } from "./token.test.support.ts";
 
 const standIn = {
 	program: process.execPath,
@@ -20,10 +21,14 @@ describe("session()", () => {
 	let phone: Phone;
 
 	beforeEach(async () => {
-		server = await startServer({ port: 0, holdMilliseconds: 20 });
+		server = await startServer({
+			port: 0,
+			holdMilliseconds: 20,
+			token: testToken,
+		});
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 		stop = new AbortController();
-		phone = new Phone(address);
+		phone = new Phone(address, testToken);
 	});
 
 	afterEach(() => {
@@ -32,7 +37,7 @@ describe("session()", () => {
 	});
 
 	function startSession(command = standIn) {
-		running = session(address, stop.signal, command);
+		running = session(address, testToken, stop.signal, command);
 		// A failure is checked by the test that expects it.
 		running.catch(() => {});
 	}
@@ -134,7 +139,7 @@ describe("session()", () => {
 		it("doesn't say the session ended", async () => {
 			await phoneHears();
 			await running;
-			await say(address, "after");
+			await say(address, testToken, "after");
 
 			expect(await phoneHears()).toBe("after");
 		});
@@ -144,7 +149,7 @@ describe("session()", () => {
 			await operatorSays("late");
 
 			const response = await fetch(`${address}${fromOperatorPath}`, {
-				headers: { [clientHeader]: "test" },
+				headers: { [clientHeader]: "test", authorization: bearer() },
 			});
 
 			expect(await response.text()).toBe("late");
@@ -195,6 +200,17 @@ describe("session()", () => {
 
 		it("says to start `hud serve`", async () => {
 			await expect(running).rejects.toThrow(/Is `hud serve` running\?/);
+		});
+	});
+
+	describe("with a token the server doesn't know", () => {
+		beforeEach(() => {
+			running = session(address, "not-the-token", stop.signal, standIn);
+			running.catch(() => {});
+		});
+
+		it("fails plainly", async () => {
+			await expect(running).rejects.toThrow(/didn't accept the token/);
 		});
 	});
 });

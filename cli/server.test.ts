@@ -9,13 +9,14 @@ import {
 	toOperatorPath,
 } from "./protocol.ts";
 import { startServer } from "./server.ts";
+import { bearer, testToken } from "./token.test.support.ts";
 
 describe("startServer()", () => {
 	let server: Awaited<ReturnType<typeof startServer>>;
 	let address: string;
 
 	async function start(holdMilliseconds: number) {
-		server = await startServer({ port: 0, holdMilliseconds });
+		server = await startServer({ port: 0, holdMilliseconds, token: testToken });
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	}
 
@@ -26,7 +27,7 @@ describe("startServer()", () => {
 
 	function call(path: string, options: RequestInit = {}) {
 		return fetch(`${address}${path}`, {
-			headers: { [clientHeader]: "test" },
+			headers: { [clientHeader]: "test", authorization: bearer() },
 			...options,
 		});
 	}
@@ -64,7 +65,7 @@ describe("startServer()", () => {
 		return new Promise<void>((resolve) => {
 			const socket = connect(port, "127.0.0.1", () => {
 				socket.write(
-					`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n` +
+					`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n` +
 						"Content-Length: 100\r\n\r\nhello",
 				);
 				setTimeout(() => socket.destroy(), 20);
@@ -80,7 +81,7 @@ describe("startServer()", () => {
 		return new Promise<{ die: () => Promise<void> }>((resolve) => {
 			const socket = connect(port, "127.0.0.1", () => {
 				socket.write(
-					`GET ${toOperatorPath}${query} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n\r\n`,
+					`GET ${toOperatorPath}${query} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n\r\n`,
 					() =>
 						resolve({
 							die: () =>
@@ -284,7 +285,9 @@ describe("startServer()", () => {
 		});
 
 		it("rejects a request without the client header with 403", async () => {
-			const response = await fetch(`${address}${toOperatorPath}`);
+			const response = await fetch(`${address}${toOperatorPath}`, {
+				headers: { authorization: bearer() },
+			});
 
 			expect(response.status).toBe(403);
 		});
@@ -293,8 +296,91 @@ describe("startServer()", () => {
 			await fetch(`${address}${fromOperatorPath}?id=abc`, {
 				method: "POST",
 				body: "from a web page",
+				headers: { authorization: bearer() },
 			});
 			const response = await listen();
+
+			expect(response.status).toBe(204);
+		});
+
+		describe("without a valid token", () => {
+			const refused: [string, HeadersInit][] = [
+				["no Authorization header", {}],
+				["a wrong token", { authorization: bearer("wrong") }],
+				[
+					"only the start of the token",
+					{ authorization: bearer("test-token") },
+				],
+				[
+					"the token with more after it",
+					{ authorization: bearer(`${testToken}x`) },
+				],
+				["an empty token", { authorization: "Bearer " }],
+				["the token without a scheme", { authorization: testToken }],
+				["another scheme", { authorization: `Basic ${testToken}` }],
+				["the token in the wrong header", { "x-hud-token": testToken }],
+			];
+
+			function callWith(headers: HeadersInit, path = toOperatorPath) {
+				return fetch(`${address}${path}`, {
+					headers: { [clientHeader]: "test", ...headers },
+				});
+			}
+
+			it.each(refused)("answers 401 for %s", async (_name, headers) => {
+				const response = await callWith(headers);
+
+				expect(response.status).toBe(401);
+			});
+
+			it("does not keep what a stranger says to the phone", async () => {
+				await fetch(`${address}${toOperatorPath}`, {
+					method: "POST",
+					body: "from a stranger",
+					headers: { [clientHeader]: "test" },
+				});
+				const response = await hear();
+
+				expect(response.status).toBe(204);
+			});
+
+			it("does not keep what a stranger says as The Operator", async () => {
+				await fetch(`${address}${fromOperatorPath}?id=abc`, {
+					method: "POST",
+					body: "from a stranger",
+					headers: { [clientHeader]: "test", authorization: bearer("wrong") },
+				});
+				const response = await listen();
+
+				expect(response.status).toBe(204);
+			});
+
+			it("answers 401 for an unknown path, so paths are not given away", async () => {
+				const response = await callWith({}, "/elsewhere");
+
+				expect(response.status).toBe(401);
+			});
+
+			it("answers 401 before asking for the client header", async () => {
+				const response = await fetch(`${address}${toOperatorPath}`);
+
+				expect(response.status).toBe(401);
+			});
+
+			it("does not put the token in the answer", async () => {
+				const response = await callWith({ authorization: bearer("wrong") });
+
+				expect(await response.text()).not.toContain("wrong");
+			});
+		});
+
+		it("takes the scheme in any case", async () => {
+			const response = await call(fromOperatorPath, {
+				headers: {
+					[clientHeader]: "test",
+					authorization: `bearer ${testToken}`,
+				},
+			});
 
 			expect(response.status).toBe(204);
 		});
@@ -364,9 +450,9 @@ describe("startServer()", () => {
 		it("fails to start", async () => {
 			const port = (server.address() as AddressInfo).port;
 
-			await expect(startServer({ port, holdMilliseconds: 50 })).rejects.toThrow(
-				/EADDRINUSE/,
-			);
+			await expect(
+				startServer({ port, holdMilliseconds: 50, token: testToken }),
+			).rejects.toThrow(/EADDRINUSE/);
 		});
 	});
 });

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
 	createServer,
 	type IncomingMessage,
@@ -33,15 +33,21 @@ const validNumber = /^\d{1,15}$/;
  * Numbers start over when `hud serve` restarts, so every answer to the phone
  * carries a `server` id, new on each start. A cursor from another server id
  * counts as no cursor, and the phone starts again from the first message.
+ *
+ * Listens on all interfaces, so every request must carry `token` as a bearer
+ * token, localhost included. Nothing else is checked before that.
  */
 export function startServer({
 	port,
 	holdMilliseconds,
+	token,
 }: {
 	port: number;
 	holdMilliseconds: number;
+	token: string;
 }): Promise<Server> {
 	const serverId = randomUUID();
+	const tokenDigest = digest(token);
 	const outbox = new Outbox();
 	const inbox = new Mailbox();
 	const acceptedIds = new Set<string>();
@@ -101,6 +107,9 @@ export function startServer({
 	};
 
 	function handle(request: IncomingMessage, response: ServerResponse) {
+		if (!isAuthorized(request, tokenDigest)) {
+			return respond(response, 401, "Send the token as a bearer token.");
+		}
 		const path = new URL(request.url ?? "", "http://127.0.0.1").pathname;
 		if (path !== toOperatorPath && path !== fromOperatorPath) {
 			return respond(response, 404);
@@ -115,8 +124,21 @@ export function startServer({
 	const server = createServer(handle);
 	return new Promise((resolve, reject) => {
 		server.once("error", reject);
-		server.listen(port, "127.0.0.1", () => resolve(server));
+		server.listen(port, () => resolve(server));
 	});
+}
+
+function isAuthorized(request: IncomingMessage, tokenDigest: Buffer) {
+	const presented = /^Bearer (.+)$/i.exec(request.headers.authorization ?? "");
+	return (
+		presented !== null && timingSafeEqual(digest(presented[1]), tokenDigest)
+	);
+}
+
+// Digests are the same length whatever was sent, which `timingSafeEqual`
+// needs and which keeps the token's length out of the timing.
+function digest(value: string) {
+	return createHash("sha256").update(value).digest();
 }
 
 function parametersOf(request: IncomingMessage) {

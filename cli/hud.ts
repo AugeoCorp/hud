@@ -5,8 +5,10 @@ import { listen, say } from "./client.ts";
 import { port } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import { session } from "./session.ts";
+import { loadToken, readToken, tokenFile } from "./token.ts";
 
 const address = `http://127.0.0.1:${port}`;
+const file = tokenFile();
 // Under the five minutes Node's fetch waits for an answer before giving up.
 const holdMilliseconds = 60_000;
 
@@ -17,8 +19,11 @@ const serve = defineCommand({
 	},
 	run: () =>
 		reportFailure(async () => {
-			await startServer({ port, holdMilliseconds });
-			console.log(`hud is listening on ${address}`);
+			const token = await loadToken(file);
+			await startServer({ port, holdMilliseconds, token });
+			console.log(`hud is listening on port ${port}, on all interfaces`);
+			console.log(`Pairing token: ${token}`);
+			console.log(`It is kept in ${file}`);
 		}),
 });
 
@@ -31,7 +36,10 @@ const sayCommand = defineCommand({
 			required: true,
 		},
 	},
-	run: ({ args }) => reportFailure(() => say(address, args.message)),
+	run: ({ args }) =>
+		reportFailure(async () =>
+			say(address, await readToken(file), args.message),
+		),
 });
 
 const listenCommand = defineCommand({
@@ -39,7 +47,10 @@ const listenCommand = defineCommand({
 		name: "listen",
 		description: "Wait for The Operator to speak, then print what they said",
 	},
-	run: () => reportFailure(async () => console.log(await listen(address))),
+	run: () =>
+		reportFailure(async () =>
+			console.log(await listen(address, await readToken(file))),
+		),
 });
 
 const chatCommand = defineCommand({
@@ -47,7 +58,10 @@ const chatCommand = defineCommand({
 		name: "chat",
 		description: "Stand in for the phone: read the agent, type as The Operator",
 	},
-	run: () => reportFailure(() => chat(address, process.stdin, process.stdout)),
+	run: () =>
+		reportFailure(async () =>
+			chat(address, await readToken(file), process.stdin, process.stdout),
+		),
 });
 
 const sessionCommand = defineCommand({
@@ -60,7 +74,9 @@ const sessionCommand = defineCommand({
 		const stop = new AbortController();
 		process.once("SIGINT", () => stop.abort());
 		process.once("SIGTERM", () => stop.abort());
-		return reportFailure(() => session(address, stop.signal));
+		return reportFailure(async () =>
+			session(address, await readToken(file), stop.signal),
+		);
 	},
 });
 
