@@ -13,27 +13,37 @@ import {
 const retryMilliseconds = 250;
 
 /** Queues `message` for the phone to speak to The Operator. */
-export function say(address: string, message: string) {
-	return post(`${address}${toOperatorPath}`, message);
+export async function say(address: string, token: string, message: string) {
+	await request(`${address}${toOperatorPath}`, {
+		method: "POST",
+		body: message,
+		headers: headersFor(token),
+	});
 }
 
 /** Waits, until `signal` aborts, for the next thing The Operator says. */
-export function listen(address: string, signal?: AbortSignal) {
-	return waitForMessage(`${address}${fromOperatorPath}`, { signal });
+export function listen(address: string, token: string, signal?: AbortSignal) {
+	return waitForMessage(`${address}${fromOperatorPath}`, {
+		signal,
+		headers: headersFor(token),
+	});
 }
 
 /**
  * The phone's side: hears what the agent says and reports what The Operator
  * says. Once `hud serve` has answered, a dropped connection is retried until
- * it comes back, so a restart is only a pause.
+ * it comes back, so a restart is only a pause. A refused token is no dropped
+ * connection and is not retried.
  */
 export class Phone {
 	#address: string;
+	#headers: HeadersInit;
 	#cursor: { server: string; number: number } | undefined;
 	#reachedServer = false;
 
-	constructor(address: string) {
+	constructor(address: string, token: string) {
 		this.#address = address;
+		this.#headers = headersFor(token);
 	}
 
 	/** Waits for the next thing to speak, or `undefined` once `signal` aborts. */
@@ -47,6 +57,7 @@ export class Phone {
 			);
 			const answer = await this.#exchange(`${toOperatorPath}?${parameters}`, {
 				signal,
+				headers: this.#headers,
 			});
 			if (answer?.status === 200) {
 				const spoken = JSON.parse(answer.body) as SpokenMessage;
@@ -64,6 +75,7 @@ export class Phone {
 		await this.#exchange(`${fromOperatorPath}?${parameters}`, {
 			method: "POST",
 			body: message,
+			headers: this.#headers,
 		});
 	}
 
@@ -74,7 +86,7 @@ export class Phone {
 			if (answer) {
 				this.#reachedServer = true;
 				if (!answer.ok) {
-					throw new Error(`${url} answered ${answer.status}.`);
+					throw refused(url, answer.status);
 				}
 				return answer;
 			}
@@ -105,10 +117,6 @@ async function attempt(url: string, options: RequestInit) {
 	}
 }
 
-async function post(url: string, message: string) {
-	await request(url, { method: "POST", body: message });
-}
-
 async function waitForMessage(
 	url: string,
 	options: RequestInit,
@@ -122,19 +130,28 @@ async function waitForMessage(
 async function request(url: string, options: RequestInit) {
 	const response = await send(url, options);
 	if (!response.ok) {
-		throw new Error(`${url} answered ${response.status}.`);
+		throw refused(url, response.status);
 	}
 	return response;
 }
 
+function headersFor(token: string) {
+	return { [clientHeader]: "cli", authorization: `Bearer ${token}` };
+}
+
 /** Every request to `hud serve` goes through here. */
 function send(url: string, options: RequestInit) {
-	return fetch(url, {
-		...options,
-		headers: { [clientHeader]: "cli" },
-	}).catch((cause: unknown) => {
+	return fetch(url, options).catch((cause: unknown) => {
 		throw unreachable(url, cause);
 	});
+}
+
+function refused(url: string, status: number) {
+	return new Error(
+		status === 401
+			? "`hud serve` didn't accept the token. Restart it if the token file changed since it started."
+			: `${url} answered ${status}.`,
+	);
 }
 
 function unreachable(url: string, cause?: unknown) {

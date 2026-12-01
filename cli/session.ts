@@ -31,6 +31,7 @@ const claudeCommand = {
  */
 export async function session(
 	address: string,
+	token: string,
 	stop: AbortSignal,
 	{ program, programArguments } = claudeCommand,
 ) {
@@ -78,8 +79,8 @@ export async function session(
 	try {
 		const [outcome] = await Promise.all([
 			exited,
-			sayResults(address, child.stdout),
-			passMessagesOn(address, child.stdin, listening.signal),
+			sayResults(address, token, child.stdout),
+			passMessagesOn(address, token, child.stdin, listening.signal),
 		]);
 		if (!stop.aborted) {
 			throw new Error(`\`${program}\` ${outcome}.`);
@@ -89,7 +90,7 @@ export async function session(
 		closeInput();
 		if (claudeEnded && !stop.aborted) {
 			// The failure being thrown is the one to report, not this one.
-			await say(address, "The session ended.").catch(() => {});
+			await say(address, token, "The session ended.").catch(() => {});
 		}
 		if (!claudeEnded && !stop.aborted) {
 			// Only a failure gets here. Closing input doesn't stop a running turn,
@@ -102,27 +103,30 @@ export async function session(
 
 async function passMessagesOn(
 	address: string,
+	token: string,
 	input: Writable,
 	until: AbortSignal,
 ) {
 	while (!until.aborted) {
 		// An abort surfaces as a failed request, which is no failure here.
-		const message = await listen(address, until).catch((error: Error) => {
-			if (!until.aborted) {
-				throw error;
-			}
-		});
+		const message = await listen(address, token, until).catch(
+			(error: Error) => {
+				if (!until.aborted) {
+					throw error;
+				}
+			},
+		);
 		if (message !== undefined) {
 			input.write(`${JSON.stringify(userMessage(message))}\n`);
 		}
 	}
 }
 
-async function sayResults(address: string, output: Readable) {
+async function sayResults(address: string, token: string, output: Readable) {
 	for await (const line of createInterface({ input: output })) {
 		const text = spokenText(line);
 		if (text !== undefined) {
-			await say(address, text);
+			await say(address, token, text);
 		}
 	}
 }
