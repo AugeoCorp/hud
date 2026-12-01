@@ -60,10 +60,7 @@ const sessionCommand = defineCommand({
 		const stop = new AbortController();
 		process.once("SIGINT", () => stop.abort());
 		process.once("SIGTERM", () => stop.abort());
-		// A `listen` still waiting on `hud serve` would otherwise keep us alive.
-		return reportFailure(() => session(address, stop.signal)).finally(() =>
-			process.exit(),
-		);
+		return reportFailure(() => session(address, stop.signal));
 	},
 });
 

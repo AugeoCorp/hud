@@ -20,6 +20,27 @@ lines.on("line", (line) => {
 		});
 		return;
 	}
+	if (content === "break without a reason") {
+		print({ type: "result", is_error: true });
+		return;
+	}
+	if (content === "slow") {
+		// Holds its reply until the input closes, as a long turn would.
+		print({ type: "result", subtype: "success", result: "thinking" });
+		lines.once("close", () => {
+			print({ type: "result", subtype: "success", result: "heard slow" });
+			process.exit();
+		});
+		return;
+	}
+	if (content === "odd") {
+		["[]", "null", "42", '"result"'].forEach((text) => {
+			process.stdout.write(`${text}\n`);
+		});
+		print({ type: "result", subtype: "success", result: 5 });
+		print({ type: "result", is_error: false });
+		print({ type: "result", subtype: 7, is_error: false });
+	}
 	if (content === "stay quiet") {
 		print({ type: "result", subtype: "success", is_error: false, result: "" });
 		return;

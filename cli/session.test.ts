@@ -82,6 +82,30 @@ describe("session()", () => {
 		});
 	});
 
+	describe("when a turn ends as an error with no reason", () => {
+		beforeEach(async () => {
+			startSession();
+			await operatorSays("break without a reason");
+		});
+
+		it("never says undefined", async () => {
+			expect(await phoneHears()).toBe(
+				"That didn't go through: no reason given",
+			);
+		});
+	});
+
+	describe("when `claude` prints lines of a shape nobody promised", () => {
+		beforeEach(async () => {
+			startSession();
+			await operatorSays("odd");
+		});
+
+		it("says only the turn's real result", async () => {
+			expect(await phoneHears()).toBe("heard odd");
+		});
+	});
+
 	describe("when a turn ends with no text", () => {
 		beforeEach(async () => {
 			startSession();
@@ -94,16 +118,32 @@ describe("session()", () => {
 		});
 	});
 
-	describe("when stopped", () => {
+	describe("when stopped during a slow turn", () => {
 		beforeEach(async () => {
 			startSession();
-			await operatorSays("hello");
+			await operatorSays("slow");
+			// `claude` has the message once it starts on it.
 			await phoneHears();
 			stop.abort();
 		});
 
-		it("closes the session's input and finishes without error", async () => {
+		it("finishes the turn and says its reply", async () => {
+			expect(await phoneHears()).toBe("heard slow");
+		});
+
+		it("finishes without error", async () => {
 			await expect(running).resolves.toBeUndefined();
+		});
+
+		it("leaves what The Operator says next for whoever listens", async () => {
+			await running;
+			await operatorSays("late");
+
+			const response = await fetch(`${address}${fromOperatorPath}`, {
+				headers: { [clientHeader]: "test" },
+			});
+
+			expect(await response.text()).toBe("late");
 		});
 	});
 

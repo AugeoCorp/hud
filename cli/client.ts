@@ -5,9 +5,9 @@ export function say(address: string, message: string) {
 	return post(`${address}${toOperatorPath}`, message);
 }
 
-/** Waits, for as long as it takes, for the next thing The Operator says. */
-export function listen(address: string) {
-	return waitForMessage(`${address}${fromOperatorPath}`, {});
+/** Waits, until `signal` aborts, for the next thing The Operator says. */
+export function listen(address: string, signal?: AbortSignal) {
+	return waitForMessage(`${address}${fromOperatorPath}`, { signal });
 }
 
 /** The phone's side of `say`: waits for the next thing to speak. */
