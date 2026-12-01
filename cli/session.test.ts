@@ -107,16 +107,20 @@ describe("session()", () => {
 			return JSON.parse((await phoneHears()) ?? "");
 		}
 
-		it("starts a new one by default", async () => {
-			expect(await argumentsGiven({})).toEqual([]);
-		});
-
 		it("carries on the most recent in place", async () => {
-			expect(await argumentsGiven({ continue: true })).toEqual(["--continue"]);
+			expect(await argumentsGiven({ continue: true })).toEqual([
+				"--permission-mode",
+				"auto",
+				"--continue",
+			]);
 		});
 
 		it("carries on the one with the given id in place", async () => {
-			expect(await argumentsGiven({ resume: id })).toEqual([`--resume=${id}`]);
+			expect(await argumentsGiven({ resume: id })).toEqual([
+				"--permission-mode",
+				"auto",
+				`--resume=${id}`,
+			]);
 		});
 
 		it("refuses both at once", async () => {
@@ -149,6 +153,18 @@ describe("session()", () => {
 			await expect(running).rejects.toThrow(
 				"--resume needs a session id, which is a UUID.",
 			);
+		});
+	});
+
+	describe("when it starts `claude`", () => {
+		it("asks for auto permission mode", async () => {
+			startSession();
+			await operatorSays("arguments");
+
+			expect(JSON.parse((await phoneHears()) ?? "")).toEqual([
+				"--permission-mode",
+				"auto",
+			]);
 		});
 	});
 

@@ -7,6 +7,8 @@ export default {
 	setup: ["sudo apt-get install --yes gh", "npm ci"],
 
 	network: {
+		// The host's `hud serve`, reached by a `hud session` in the VM.
+		ports: [4837],
 		allow: [
 			"github.com",
 			"githubusercontent.com",

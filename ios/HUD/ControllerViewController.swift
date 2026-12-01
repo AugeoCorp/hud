@@ -1,10 +1,7 @@
 import UIKit
 
-/// The phone screen. Sets the HUD address and shows the glasses' status.
-/// Registering the scene accessory here is what gets the app a glasses scene
-/// (iOS 27+), and that scene only lives while this controller is shown.
+/// Sets the HUD address and shows the glasses' status.
 final class ControllerViewController: UIViewController, UITextFieldDelegate {
-	private var displayRegistration: UISceneAccessoryRegistration?
 	private let addressField = UITextField()
 	private let statusLabel = UILabel()
 
@@ -12,14 +9,6 @@ final class ControllerViewController: UIViewController, UITextFieldDelegate {
 		super.viewDidLoad()
 		view.backgroundColor = .systemBackground
 		layout()
-
-		let configuration = UISceneConfiguration()
-		configuration.delegateClass = ExternalDisplaySceneDelegate.self
-		displayRegistration = registerSceneAccessory(
-			UISceneAccessory.externalNonInteractive(
-				sceneConfiguration: configuration
-			)
-		)
 
 		HUDDisplay.shared.onChange = { [weak self] in self?.updateStatus() }
 		updateStatus()
@@ -34,7 +23,7 @@ final class ControllerViewController: UIViewController, UITextFieldDelegate {
 
 	func textFieldShouldReturn(_ textField: UITextField) -> Bool {
 		textField.resignFirstResponder()
-		if let url = Self.url(from: textField.text ?? "") {
+		if let url = URL(typedAddress: textField.text ?? "") {
 			HUDDisplay.shared.load(url)
 		}
 		return true
@@ -79,12 +68,5 @@ final class ControllerViewController: UIViewController, UITextFieldDelegate {
 			stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
 			stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
 		])
-	}
-
-	/// Accepts "100.1.2.3:3000" as well as a full URL.
-	private static func url(from text: String) -> URL? {
-		let trimmed = text.trimmingCharacters(in: .whitespaces)
-		guard !trimmed.isEmpty else { return nil }
-		return URL(string: trimmed.contains("://") ? trimmed : "http://\(trimmed)")
 	}
 }
