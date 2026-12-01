@@ -11,7 +11,8 @@ targets:
     type: application
     platform: iOS
     sources: [HUD]
-    scheme: {}
+    scheme:
+      testTargets: [HUDTests]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.augeocorp.hud
@@ -23,4 +24,16 @@ targets:
         # Xcode Cloud sets its own build number on each build.
         CURRENT_PROJECT_VERSION: "1"
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: AR764JHGZY
+  HUDTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [HUDTests]
+    dependencies:
+      - target: HUD
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.augeocorp.hud.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
         DEVELOPMENT_TEAM: AR764JHGZY
