@@ -1,5 +1,6 @@
 import { defineCommand, runMain } from "citty";
 
+import { chat } from "./chat.ts";
 import { listen, say } from "./client.ts";
 import { port } from "./protocol.ts";
 import { startServer } from "./server.ts";
@@ -40,6 +41,14 @@ const listenCommand = defineCommand({
 	run: () => reportFailure(async () => console.log(await listen(address))),
 });
 
+const chatCommand = defineCommand({
+	meta: {
+		name: "chat",
+		description: "Stand in for the phone: read the agent, type as The Operator",
+	},
+	run: () => reportFailure(() => chat(address, process.stdin, process.stdout)),
+});
+
 runMain(
 	defineCommand({
 		meta: {
@@ -50,6 +59,7 @@ runMain(
 			serve,
 			say: sayCommand,
 			listen: listenCommand,
+			chat: chatCommand,
 		},
 	}),
 );
