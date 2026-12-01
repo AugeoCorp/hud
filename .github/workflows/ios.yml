@@ -36,3 +36,14 @@ jobs:
           -scheme HUD
           -destination "generic/platform=iOS"
           CODE_SIGNING_ALLOWED=NO
+
+      - name: Test
+        run: |
+          simulator=$(
+            xcrun simctl list devices available --json |
+              jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid'
+          )
+          xcodebuild test \
+            -project HUD.xcodeproj \
+            -scheme HUD \
+            -destination "id=$simulator"
