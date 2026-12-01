@@ -11,6 +11,7 @@ import {
 	toOperatorPath,
 } from "./protocol.ts";
 import { startServer } from "./server.ts";
+import { bearer, testToken } from "./token.test.support.ts";
 
 describe("client", () => {
 	let server: Awaited<ReturnType<typeof startServer>>;
@@ -19,7 +20,11 @@ describe("client", () => {
 
 	beforeEach(async () => {
 		standIns = [];
-		server = await startServer({ port: 0, holdMilliseconds: 20 });
+		server = await startServer({
+			port: 0,
+			holdMilliseconds: 20,
+			token: testToken,
+		});
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	});
 
@@ -34,7 +39,7 @@ describe("client", () => {
 
 	async function phoneHears() {
 		const response = await fetch(`${address}${toOperatorPath}`, {
-			headers: { [clientHeader]: "test" },
+			headers: { [clientHeader]: "test", authorization: bearer() },
 		});
 		return ((await response.json()) as SpokenMessage).text;
 	}
@@ -43,7 +48,7 @@ describe("client", () => {
 		return fetch(`${address}${fromOperatorPath}?id=test`, {
 			method: "POST",
 			body,
-			headers: { [clientHeader]: "test" },
+			headers: { [clientHeader]: "test", authorization: bearer() },
 		});
 	}
 
@@ -52,10 +57,12 @@ describe("client", () => {
 		answers: { status: number; body?: string }[],
 	) {
 		const asked: string[] = [];
+		const authorizations: (string | undefined)[] = [];
 		const standIn = createServer((request, response) => {
 			const { status, body } =
 				answers[Math.min(asked.length, answers.length - 1)];
 			asked.push(request.url ?? "");
+			authorizations.push(request.headers.authorization);
 			response.writeHead(status).end(body);
 		});
 		await new Promise<void>((resolve) =>
@@ -63,18 +70,132 @@ describe("client", () => {
 		);
 		standIns.push(standIn);
 		const { port } = standIn.address() as AddressInfo;
-		return { address: `http://127.0.0.1:${port}`, asked };
+		return { address: `http://127.0.0.1:${port}`, asked, authorizations };
 	}
+
+	describe("with a token the server doesn't know", () => {
+		const wrong = "not-the-token";
+
+		it("makes say() fail plainly", async () => {
+			await expect(say(address, wrong, "hello")).rejects.toThrow(
+				"`hud serve` didn't accept the token. Restart it if the token file changed since it started.",
+			);
+		});
+
+		it("makes listen() fail plainly", async () => {
+			await expect(listen(address, wrong)).rejects.toThrow(
+				/didn't accept the token/,
+			);
+		});
+
+		it("makes Phone.hear() fail plainly", async () => {
+			await expect(new Phone(address, wrong).hear()).rejects.toThrow(
+				/didn't accept the token/,
+			);
+		});
+
+		it("makes Phone.reply() fail plainly", async () => {
+			await expect(new Phone(address, wrong).reply("hi")).rejects.toThrow(
+				/didn't accept the token/,
+			);
+		});
+
+		it("leaves the token out of the message", async () => {
+			const failure = await say(address, wrong, "hello").catch(
+				(error: Error) => error,
+			);
+
+			expect((failure as Error).message).not.toContain(wrong);
+		});
+
+		it("leaves the token out of the URL it asks for", async () => {
+			const standIn = await standInAnswering([{ status: 204 }]);
+			await new Phone(standIn.address, wrong).reply("hi");
+
+			expect(standIn.asked.join()).not.toContain(wrong);
+		});
+	});
+
+	describe("when the server answers 401", () => {
+		it("stops Phone.hear() after one request", async () => {
+			const standIn = await standInAnswering([{ status: 401 }]);
+			await new Phone(standIn.address, testToken).hear().catch(() => {});
+
+			expect(standIn.asked).toHaveLength(1);
+		});
+
+		it("stops Phone.hear() even after the server had answered", async () => {
+			const standIn = await standInAnswering([
+				{ status: 204 },
+				{ status: 401 },
+				{ status: 200, body: "{}" },
+			]);
+			await new Phone(standIn.address, testToken).hear().catch(() => {});
+
+			expect(standIn.asked).toHaveLength(2);
+		});
+
+		it("stops Phone.reply() after one request", async () => {
+			const standIn = await standInAnswering([{ status: 401 }]);
+			await new Phone(standIn.address, testToken).reply("hi").catch(() => {});
+
+			expect(standIn.asked).toHaveLength(1);
+		});
+
+		it("stops listen() after one request", async () => {
+			const standIn = await standInAnswering([{ status: 401 }]);
+			await listen(standIn.address, testToken).catch(() => {});
+
+			expect(standIn.asked).toHaveLength(1);
+		});
+	});
+
+	describe("each request", () => {
+		const presented = `Bearer ${testToken}`;
+
+		it("carries the token from say()", async () => {
+			const standIn = await standInAnswering([{ status: 204 }]);
+			await say(standIn.address, testToken, "hello");
+
+			expect(standIn.authorizations).toEqual([presented]);
+		});
+
+		it("carries the token from listen()", async () => {
+			const standIn = await standInAnswering([{ status: 200, body: "hi" }]);
+			await listen(standIn.address, testToken);
+
+			expect(standIn.authorizations).toEqual([presented]);
+		});
+
+		it("carries the token from Phone.hear()", async () => {
+			const spoken: SpokenMessage = { server: "s", number: 1, text: "hi" };
+			const standIn = await standInAnswering([
+				{ status: 200, body: JSON.stringify(spoken) },
+			]);
+			await new Phone(standIn.address, testToken).hear();
+
+			expect(standIn.authorizations).toEqual([presented]);
+		});
+
+		it("carries the token from Phone.reply()", async () => {
+			const standIn = await standInAnswering([{ status: 204 }]);
+			await new Phone(standIn.address, testToken).reply("hi");
+
+			expect(standIn.authorizations).toEqual([presented]);
+		});
+	});
 
 	describe("say()", () => {
 		it("leaves the message for the phone", async () => {
-			await say(address, "build is green");
+			await say(address, testToken, "build is green");
 
 			expect(await phoneHears()).toBe("build is green");
 		});
 
 		it("fails when the server refuses the request", async () => {
-			await expect(say(address, " ")).rejects.toThrow(/answered 400/);
+			await expect(say(address, testToken, " ")).rejects.toThrow(
+				/answered 400/,
+			);
 		});
 	});
 
@@ -82,7 +203,7 @@ describe("client", () => {
 		it("returns what The Operator said before it started waiting", async () => {
 			await phoneReports("run the tests");
 
-			expect(await listen(address)).toBe("run the tests");
+			expect(await listen(address, testToken)).toBe("run the tests");
 		});
 
 		it("keeps waiting through empty holds until The Operator speaks", async () => {
@@ -92,7 +213,7 @@ describe("client", () => {
 				{ status: 200, body: "finally" },
 			]);
 
-			expect(await listen(standIn.address)).toBe("finally");
+			expect(await listen(standIn.address, testToken)).toBe("finally");
 			expect(standIn.asked).toHaveLength(3);
 		});
 	});
@@ -101,19 +222,19 @@ describe("client", () => {
 		let phone: Phone;
 
 		beforeEach(() => {
-			phone = new Phone(address);
+			phone = new Phone(address, testToken);
 		});
 
 		describe("hear()", () => {
 			it("returns what the agent said", async () => {
-				await say(address, "build is green");
+				await say(address, testToken, "build is green");
 
 				expect(await phone.hear()).toBe("build is green");
 			});
 
 			it("returns messages in the order they were said", async () => {
-				await say(address, "one");
-				await say(address, "two");
+				await say(address, testToken, "one");
+				await say(address, testToken, "two");
 				const heard = [await phone.hear(), await phone.hear()];
 
 				expect(heard).toEqual(["one", "two"]);
@@ -131,7 +252,9 @@ describe("client", () => {
 					{ status: 200, body: JSON.stringify(spoken) },
 				]);
 
-				expect(await new Phone(standIn.address).hear()).toBe("finally");
+				expect(await new Phone(standIn.address, testToken).hear()).toBe(
+					"finally",
+				);
 				expect(standIn.asked).toHaveLength(3);
 			});
 
@@ -148,7 +271,7 @@ describe("client", () => {
 			it("leaves what The Operator said for the agent", async () => {
 				await phone.reply("run the tests");
 
-				expect(await listen(address)).toBe("run the tests");
+				expect(await listen(address, testToken)).toBe("run the tests");
 			});
 		});
 
@@ -158,7 +281,11 @@ describe("client", () => {
 			async function restart() {
 				server.closeAllConnections();
 				await new Promise((resolve) => server.close(resolve));
-				server = await startServer({ port, holdMilliseconds: 20 });
+				server = await startServer({
+					port,
+					holdMilliseconds: 20,
+					token: testToken,
+				});
 			}
 
 			beforeEach(() => {
@@ -171,12 +298,12 @@ describe("client", () => {
 			// never does. Don't remove this, and don't read it as proof `say` is
 			// safe straight after a restart.
 			function sayOnceServerIsBack(message: string) {
-				return vi.waitFor(() => say(address, message));
+				return vi.waitFor(() => say(address, testToken, message));
 			}
 
 			it("hears the new server's first message though its cursor is ahead", async () => {
-				await say(address, "one");
-				await say(address, "two");
+				await say(address, testToken, "one");
+				await say(address, testToken, "two");
 				await phone.hear();
 				await phone.hear();
 				await restart();
@@ -186,7 +313,7 @@ describe("client", () => {
 			});
 
 			it("carries on waiting through the restart", async () => {
-				await say(address, "before");
+				await say(address, testToken, "before");
 				await phone.hear();
 				const hearing = phone.hear();
 				await restart();
@@ -229,6 +356,7 @@ describe("client", () => {
 			it("sends it again with the same id", async () => {
 				const lost = new Phone(
 					`http://127.0.0.1:${(lying.address() as AddressInfo).port}`,
+					testToken,
 				);
 				await lost.reply("reaches the server");
 				await lost.reply("answer is lost");
@@ -250,7 +378,7 @@ describe("client", () => {
 		);
 
 		it("says to start `hud serve`", async () => {
-			await expect(say(address, "hello")).rejects.toThrow(
+			await expect(say(address, testToken, "hello")).rejects.toThrow(
 				/Is `hud serve` running\?/,
 			);
 		});

@@ -1,5 +1,11 @@
 export const port = 4837;
 
+/** Where `hud serve` listens unless told otherwise, and where the clients go. */
+export const loopbackAddress = "127.0.0.1";
+
+/** The most bytes one message may hold. Over it, the answer is 413. */
+export const maxMessageBytes = 64 * 1024;
+
 export const toOperatorPath = "/to-operator";
 export const fromOperatorPath = "/from-operator";
 

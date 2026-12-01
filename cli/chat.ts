@@ -8,8 +8,13 @@ import { Phone } from "./client.ts";
  * each line read from `input` as something The Operator said. Resolves when
  * `input` ends, and rejects if `hud serve` can't be reached at the start.
  */
-export async function chat(address: string, input: Readable, output: Writable) {
-	const phone = new Phone(address);
+export async function chat(
+	address: string,
+	token: string,
+	input: Readable,
+	output: Writable,
+) {
+	const phone = new Phone(address, token);
 	const stopHearing = new AbortController();
 	const lines = createInterface({ input });
 	try {
