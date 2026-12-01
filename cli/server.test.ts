@@ -296,7 +296,7 @@ describe("startServer()", () => {
 				expect(response.status).toBe(204);
 			});
 
-			it("still gives the agent the message after it was heard", async () => {
+			it("does not give the agent a repeat that arrives after it was heard", async () => {
 				await listen();
 				const response = await report("run the tests", "same-id");
 				const next = await listen();
