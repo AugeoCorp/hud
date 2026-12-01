@@ -27,10 +27,11 @@ export type Pickup = { continue?: boolean; resume?: string };
  * Runs a headless Claude Code session in the current directory. What The
  * Operator says goes in as messages, and the text each turn ends with is said
  * back. Resolves after `stop` aborts and the session has finished its current
- * turn, and said what it ended with. Rejects if `claude` can't start or exits
- * by itself, or if `hud serve` can't be reached. Refuses, without starting
- * `claude`, a `pickup` that asks for both `continue` and `resume`, or whose
- * `resume` isn't a UUID.
+ * turn, and said what it ended with. Returns at once if `stop` has already
+ * aborted. Rejects if `claude` can't start or exits by itself, or if `hud serve`
+ * can't be reached, in which case it ends `claude` first. Refuses, without
+ * starting `claude`, a `pickup` that asks for both `continue` and `resume`, or
+ * whose `resume` isn't a UUID, even when `stop` has already aborted.
  */
 export async function session(
 	address: string,
@@ -38,7 +39,11 @@ export async function session(
 	pickup: Pickup,
 	{ program, programArguments } = claudeCommand,
 ) {
-	const child = spawn(program, [...programArguments, ...pickupFlags(pickup)], {
+	const pickupArguments = pickupFlags(pickup);
+	if (stop.aborted) {
+		return;
+	}
+	const child = spawn(program, [...programArguments, ...pickupArguments], {
 		stdio: ["pipe", "pipe", "inherit"],
 	});
 	// A write after `claude` has gone is reported through its exit instead.
@@ -55,17 +60,20 @@ export async function session(
 		{ once: true },
 	);
 
+	let claudeEnded = false;
 	const exited = new Promise<string>((resolve, reject) => {
-		child.once("error", (error: NodeJS.ErrnoException) =>
+		child.once("error", (error: NodeJS.ErrnoException) => {
+			claudeEnded = true;
 			reject(
 				new Error(
 					error.code === "ENOENT"
 						? `Can't start \`${program}\`. Is it installed?`
 						: `Can't start \`${program}\`: ${error.message}`,
 				),
-			),
-		);
+			);
+		});
 		child.once("close", (code, signal) => {
+			claudeEnded = true;
 			listening.abort();
 			resolve(
 				`exited with ${code === null ? `signal ${signal}` : `code ${code}`}`,
@@ -85,6 +93,16 @@ export async function session(
 	} finally {
 		listening.abort();
 		closeInput();
+		if (claudeEnded && !stop.aborted) {
+			// The failure being thrown is the one to report, not this one.
+			await say(address, "The session ended.").catch(() => {});
+		}
+		if (!claudeEnded && !stop.aborted) {
+			// Only a failure gets here. Closing input doesn't stop a running turn,
+			// and nobody can hear or stop `claude` any more.
+			child.kill();
+			await exited.catch(() => {});
+		}
 	}
 }
 
