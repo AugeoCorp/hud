@@ -20,19 +20,25 @@ const claudeCommand = {
 	],
 };
 
+/** Which conversation to carry on. With neither, a new one starts. */
+export type Pickup = { continue?: boolean; resume?: string };
+
 /**
  * Runs a headless Claude Code session in the current directory. What The
  * Operator says goes in as messages, and the text each turn ends with is said
  * back. Resolves after `stop` aborts and the session has finished its current
- * turn, and said what it ended with. Rejects if `claude` can't start or exits by itself, or if `hud serve`
- * can't be reached.
+ * turn, and said what it ended with. Rejects if `claude` can't start or exits
+ * by itself, or if `hud serve` can't be reached. Refuses, without starting
+ * `claude`, a `pickup` that asks for both `continue` and `resume`, or whose
+ * `resume` isn't a UUID.
  */
 export async function session(
 	address: string,
 	stop: AbortSignal,
+	pickup: Pickup,
 	{ program, programArguments } = claudeCommand,
 ) {
-	const child = spawn(program, programArguments, {
+	const child = spawn(program, [...programArguments, ...pickupFlags(pickup)], {
 		stdio: ["pipe", "pipe", "inherit"],
 	});
 	// A write after `claude` has gone is reported through its exit instead.
@@ -49,20 +55,17 @@ export async function session(
 		{ once: true },
 	);
 
-	let claudeEnded = false;
 	const exited = new Promise<string>((resolve, reject) => {
-		child.once("error", (error: NodeJS.ErrnoException) => {
-			claudeEnded = true;
+		child.once("error", (error: NodeJS.ErrnoException) =>
 			reject(
 				new Error(
 					error.code === "ENOENT"
 						? `Can't start \`${program}\`. Is it installed?`
 						: `Can't start \`${program}\`: ${error.message}`,
 				),
-			);
-		});
+			),
+		);
 		child.once("close", (code, signal) => {
-			claudeEnded = true;
 			listening.abort();
 			resolve(
 				`exited with ${code === null ? `signal ${signal}` : `code ${code}`}`,
@@ -82,11 +85,27 @@ export async function session(
 	} finally {
 		listening.abort();
 		closeInput();
-		if (claudeEnded && !stop.aborted) {
-			// The failure being thrown is the one to report, not this one.
-			await say(address, "The session ended.").catch(() => {});
-		}
 	}
+}
+
+const uuidPattern =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Resumes in place, on the assumption that the conversation isn't open
+// anywhere else. If it is, each process silently drops the other's turns.
+// The id goes in one argument with its flag, so one starting with `-` can't be
+// read as an option.
+function pickupFlags({ continue: continueLast, resume }: Pickup) {
+	if (continueLast && resume !== undefined) {
+		throw new Error("Give --continue or --resume, not both.");
+	}
+	if (resume !== undefined && !uuidPattern.test(resume)) {
+		throw new Error("--resume needs a session id, which is a UUID.");
+	}
+	if (continueLast) {
+		return ["--continue"];
+	}
+	return resume === undefined ? [] : [`--resume=${resume}`];
 }
 
 async function passMessagesOn(

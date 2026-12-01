@@ -2,10 +2,10 @@
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { Phone, say } from "./client.ts";
+import { Phone } from "./client.ts";
 import { clientHeader, fromOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
-import { session } from "./session.ts";
+import { type Pickup, session } from "./session.ts";
 
 const standIn = {
 	program: process.execPath,
@@ -31,8 +31,8 @@ describe("session()", () => {
 		server.close();
 	});
 
-	function startSession(command = standIn) {
-		running = session(address, stop.signal, command);
+	function startSession(command = standIn, pickup: Pickup = {}) {
+		running = session(address, stop.signal, pickup, command);
 		// A failure is checked by the test that expects it.
 		running.catch(() => {});
 	}
@@ -62,6 +62,60 @@ describe("session()", () => {
 				"heard hello",
 				"heard again",
 			]);
+		});
+	});
+
+	describe("when told to pick up a conversation", () => {
+		const id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+		async function argumentsGiven(pickup: Pickup) {
+			startSession(standIn, pickup);
+			await operatorSays("arguments");
+			return JSON.parse((await phoneHears()) ?? "");
+		}
+
+		it("starts a new one by default", async () => {
+			expect(await argumentsGiven({})).toEqual([]);
+		});
+
+		it("carries on the most recent in place", async () => {
+			expect(await argumentsGiven({ continue: true })).toEqual(["--continue"]);
+		});
+
+		it("carries on the one with the given id in place", async () => {
+			expect(await argumentsGiven({ resume: id })).toEqual([`--resume=${id}`]);
+		});
+
+		it("refuses both at once", async () => {
+			startSession(standIn, { continue: true, resume: id });
+
+			await expect(running).rejects.toThrow(
+				"Give --continue or --resume, not both.",
+			);
+		});
+
+		it.each([
+			["an empty string", ""],
+			["a blank string", " "],
+			["text that isn't a UUID", "abc-123"],
+			["a UUID with something after it", `${id}\n--print`],
+		])("refuses %s as an id", async (_title, resume) => {
+			startSession(standIn, { resume });
+
+			await expect(running).rejects.toThrow(
+				"--resume needs a session id, which is a UUID.",
+			);
+		});
+
+		it("refuses an id that starts with a dash, without starting `claude`", async () => {
+			startSession(
+				{ program: "hud-test-no-such-program", programArguments: [] },
+				{ resume: "--dangerously-skip-permissions" },
+			);
+
+			await expect(running).rejects.toThrow(
+				"--resume needs a session id, which is a UUID.",
+			);
 		});
 	});
 
@@ -131,14 +185,6 @@ describe("session()", () => {
 			await expect(running).resolves.toBeUndefined();
 		});
 
-		it("doesn't say the session ended", async () => {
-			await phoneHears();
-			await running;
-			await say(address, "after");
-
-			expect(await phoneHears()).toBe("after");
-		});
-
 		it("leaves what The Operator says next for whoever listens", async () => {
 			await running;
 			await operatorSays("late");
@@ -160,10 +206,6 @@ describe("session()", () => {
 		it("fails with the way it exited", async () => {
 			await expect(running).rejects.toThrow(/exited with code 3/);
 		});
-
-		it("tells The Operator the session ended", async () => {
-			expect(await phoneHears()).toBe("The session ended.");
-		});
 	});
 
 	describe("when `claude` isn't installed", () => {
@@ -178,10 +220,6 @@ describe("session()", () => {
 			await expect(running).rejects.toThrow(
 				/Can't start `hud-test-no-such-program`. Is it installed\?/,
 			);
-		});
-
-		it("tells The Operator the session ended", async () => {
-			expect(await phoneHears()).toBe("The session ended.");
 		});
 	});
 
