@@ -135,7 +135,7 @@ final class ChatViewController: UIViewController, UITextFieldDelegate {
 	/// Asks again from the cursor, once the hear before has ended, so two are
 	/// never in flight.
 	@objc private func startHearing() {
-		guard let client else { return }
+		guard let client, !tokenRefused else { return }
 		let previous = hearing
 		previous?.cancel()
 		hearing = Task { [weak self] in

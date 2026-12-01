@@ -68,9 +68,11 @@ actor ServeClient {
 		connectionContinuation.finish()
 	}
 
-	/// Sends `token` from now on, keeping what has been heard.
+	/// Sends `token` from now on, keeping what has been heard. A request still
+	/// waiting to be answered is sent again with it.
 	func change(token: String) {
 		self.token = token
+		connection = nil
 	}
 
 	/// Waits, for as long as it takes, for the next thing the agent says.
@@ -117,15 +119,21 @@ actor ServeClient {
 	}
 
 	/// The status and body of the first whole answer to `request` with one of
-	/// the `accepted` statuses.
+	/// the `accepted` statuses, each attempt carrying the token current then.
 	private func exchange(
 		_ request: URLRequest,
 		accepting accepted: Set<Int>
 	) async throws -> (status: Int, body: Data) {
 		while true {
 			let problem: Connection
+			let sentToken = token
+			var attempt = request
+			attempt.setValue(
+				"Bearer \(sentToken)",
+				forHTTPHeaderField: "Authorization"
+			)
 			do {
-				let (body, response) = try await session.data(for: request)
+				let (body, response) = try await session.data(for: attempt)
 				guard let response = response as? HTTPURLResponse else {
 					throw URLError(.badServerResponse)
 				}
@@ -135,7 +143,8 @@ actor ServeClient {
 					return (status, body)
 				}
 				if status == 401 {
-					throw Failure.wrongToken
+					guard sentToken != token else { throw Failure.wrongToken }
+					continue
 				}
 				// A VPN gateway or proxy in front of `hud serve` answers 5xx when
 				// it can't reach it, which is the same as a dropped connection.
@@ -167,7 +176,6 @@ actor ServeClient {
 			timeoutInterval: timeout
 		)
 		request.setValue("ios", forHTTPHeaderField: "x-hud-client")
-		request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
 		return request
 	}
 

@@ -5,12 +5,15 @@ import Synchronization
 /// the next of the answers it was given, then the last again, and keeps every
 /// request it was asked.
 final class StandInServer: URLProtocol {
-	enum Answer: Sendable {
+	indirect enum Answer: Sendable {
 		case status(Int)
 		case message(server: String, number: Int, text: String)
 		case fail(URLError.Code)
 		/// Never answers, as `hud serve` does while it holds a hear.
 		case hold
+		/// Runs `action`, as if it happened while `hud serve` was answering,
+		/// then answers.
+		case after(_ action: @Sendable () async -> Void, Answer)
 	}
 
 	private struct Script {
@@ -57,6 +60,12 @@ final class StandInServer: URLProtocol {
 			script.asked.append(request)
 			return answer
 		}
+		respond(with: answer)
+	}
+
+	override func stopLoading() {}
+
+	private func respond(with answer: Answer) {
 		switch answer {
 		case .status(let status):
 			finish(status: status, body: Data())
@@ -70,10 +79,16 @@ final class StandInServer: URLProtocol {
 			client?.urlProtocol(self, didFailWithError: URLError(code))
 		case .hold:
 			break
+		case .after(let action, let answer):
+			// URLSession waits for this request until the stand-in answers, and
+			// touches it from no other task meanwhile.
+			nonisolated(unsafe) let standIn = self
+			Task {
+				await action()
+				standIn.respond(with: answer)
+			}
 		}
 	}
-
-	override func stopLoading() {}
 
 	private func finish(status: Int, body: Data) {
 		let response = HTTPURLResponse(
