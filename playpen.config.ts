@@ -4,7 +4,7 @@
 // anything, which keeps this a one-file graph.
 export default {
 	masked: ["node_modules"],
-	setup: ["npm ci"],
+	setup: ["sudo apt-get install --yes gh", "npm ci"],
 
 	network: {
 		allow: [
