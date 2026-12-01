@@ -17,9 +17,9 @@ export function say(address: string, message: string) {
 	return post(`${address}${toOperatorPath}`, message);
 }
 
-/** Waits, for as long as it takes, for the next thing The Operator says. */
-export function listen(address: string) {
-	return waitForMessage(`${address}${fromOperatorPath}`);
+/** Waits, until `signal` aborts, for the next thing The Operator says. */
+export function listen(address: string, signal?: AbortSignal) {
+	return waitForMessage(`${address}${fromOperatorPath}`, { signal });
 }
 
 /**
@@ -109,9 +109,14 @@ async function post(url: string, message: string) {
 	await request(url, { method: "POST", body: message });
 }
 
-async function waitForMessage(url: string): Promise<string> {
-	const response = await request(url, {});
-	return response.status === 200 ? response.text() : waitForMessage(url);
+async function waitForMessage(
+	url: string,
+	options: RequestInit,
+): Promise<string> {
+	const response = await request(url, options);
+	return response.status === 200
+		? response.text()
+		: waitForMessage(url, options);
 }
 
 async function request(url: string, options: RequestInit) {

@@ -4,6 +4,7 @@ import { chat } from "./chat.ts";
 import { listen, say } from "./client.ts";
 import { port } from "./protocol.ts";
 import { startServer } from "./server.ts";
+import { session } from "./session.ts";
 
 const address = `http://127.0.0.1:${port}`;
 // Under the five minutes Node's fetch waits for an answer before giving up.
@@ -49,6 +50,20 @@ const chatCommand = defineCommand({
 	run: () => reportFailure(() => chat(address, process.stdin, process.stdout)),
 });
 
+const sessionCommand = defineCommand({
+	meta: {
+		name: "session",
+		description:
+			"Run a headless Claude Code session here and talk to it through hud serve",
+	},
+	run: () => {
+		const stop = new AbortController();
+		process.once("SIGINT", () => stop.abort());
+		process.once("SIGTERM", () => stop.abort());
+		return reportFailure(() => session(address, stop.signal));
+	},
+});
+
 runMain(
 	defineCommand({
 		meta: {
@@ -60,6 +75,7 @@ runMain(
 			say: sayCommand,
 			listen: listenCommand,
 			chat: chatCommand,
+			session: sessionCommand,
 		},
 	}),
 );
