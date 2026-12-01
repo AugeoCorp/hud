@@ -2,7 +2,12 @@
 import { type AddressInfo, connect } from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { clientHeader, fromOperatorPath, toOperatorPath } from "./protocol.ts";
+import {
+	clientHeader,
+	fromOperatorPath,
+	type SpokenMessage,
+	toOperatorPath,
+} from "./protocol.ts";
 import { startServer } from "./server.ts";
 
 describe("startServer()", () => {
@@ -14,6 +19,11 @@ describe("startServer()", () => {
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	}
 
+	function stop() {
+		server.closeAllConnections();
+		server.close();
+	}
+
 	function call(path: string, options: RequestInit = {}) {
 		return fetch(`${address}${path}`, {
 			headers: { [clientHeader]: "test" },
@@ -23,6 +33,30 @@ describe("startServer()", () => {
 
 	function post(path: string, body: string) {
 		return call(path, { method: "POST", body });
+	}
+
+	/** The agent speaks to The Operator. */
+	function say(message: string) {
+		return post(toOperatorPath, message);
+	}
+
+	/** The phone asks for what comes after `after` from `server`. */
+	function hear(query = "") {
+		return call(`${toOperatorPath}${query}`);
+	}
+
+	/** The phone reports something The Operator said. */
+	function report(message: string, id = "message-1") {
+		return post(`${fromOperatorPath}?id=${id}`, message);
+	}
+
+	/** The agent waits for The Operator. */
+	function listen() {
+		return call(fromOperatorPath);
+	}
+
+	async function heard(query = "") {
+		return (await (await hear(query)).json()) as SpokenMessage;
 	}
 
 	function dropPostPartway(path: string) {
@@ -40,51 +74,255 @@ describe("startServer()", () => {
 		});
 	}
 
-	afterEach(() => {
-		server.closeAllConnections();
-		server.close();
-	});
+	/** Asks the way the phone does, then dies before reading any answer. */
+	function askAndDie(query: string) {
+		const { port } = server.address() as AddressInfo;
+		return new Promise<{ die: () => Promise<void> }>((resolve) => {
+			const socket = connect(port, "127.0.0.1", () => {
+				socket.write(
+					`GET ${toOperatorPath}${query} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n\r\n`,
+					() =>
+						resolve({
+							die: () =>
+								new Promise<void>((closed) => {
+									socket.once("close", () => closed());
+									socket.destroy();
+								}),
+						}),
+				);
+			});
+			socket.on("error", () => undefined);
+		});
+	}
+
+	afterEach(stop);
 
 	describe("with a short hold", () => {
 		beforeEach(() => start(50));
 
-		it("gives a GET the message posted before it asked", async () => {
-			await post(toOperatorPath, "hello");
-			const response = await call(toOperatorPath);
+		describe("when the agent speaks", () => {
+			it("answers the agent with 204", async () => {
+				const response = await say("hello");
 
-			expect(await response.text()).toBe("hello");
+				expect(response.status).toBe(204);
+			});
+
+			it("gives the phone the message with its server id and number", async () => {
+				await say("hello");
+				const spoken = await heard();
+
+				expect(spoken).toEqual({
+					server: expect.any(String),
+					number: 1,
+					text: "hello",
+				});
+			});
+
+			it("numbers messages counting up", async () => {
+				await say("one");
+				await say("two");
+				const first = await heard();
+				const second = await heard(`?server=${first.server}&after=1`);
+
+				expect([first.number, second.number]).toEqual([1, 2]);
+			});
+
+			it("trims whitespace around a message", async () => {
+				await say("  spoken words\n");
+
+				expect((await heard()).text).toBe("spoken words");
+			});
+
+			it("rejects an empty message with 400", async () => {
+				const response = await say("  \n");
+
+				expect(response.status).toBe(400);
+			});
 		});
 
-		it("answers a POST with 204", async () => {
-			const response = await post(toOperatorPath, "hello");
+		describe("when the phone asks again with the same cursor", () => {
+			it("gets the same message again", async () => {
+				await say("hello");
+				const first = await heard();
+				const again = await heard(`?server=${first.server}&after=0`);
+
+				expect(again).toEqual(first);
+			});
+		});
+
+		describe("when the phone asks past a message", () => {
+			it("answers 204 when nothing newer has been said", async () => {
+				await say("hello");
+				const { server: serverId } = await heard();
+				const response = await hear(`?server=${serverId}&after=1`);
+
+				expect(response.status).toBe(204);
+			});
+
+			it("does not give the message again", async () => {
+				await say("hello");
+				const { server: serverId } = await heard();
+				await hear(`?server=${serverId}&after=1`);
+				const response = await hear(`?server=${serverId}&after=0`);
+
+				expect(response.status).toBe(204);
+			});
+		});
+
+		describe("when the phone sends a cursor that makes no sense", () => {
+			it("rejects a cursor from the future with 400", async () => {
+				await say("hello");
+				const { server: serverId } = await heard();
+				const response = await hear(`?server=${serverId}&after=5`);
+
+				expect(response.status).toBe(400);
+			});
+
+			it.each([
+				"abc",
+				"-1",
+				"1.5",
+				"",
+				"1e3",
+			])("rejects after=%s with 400", async (after) => {
+				const response = await hear(`?after=${after}`);
+
+				expect(response.status).toBe(400);
+			});
+		});
+
+		describe("when the server restarted since the phone's last answer", () => {
+			let staleQuery: string;
+			let oldServer: string;
+
+			beforeEach(async () => {
+				await say("before the restart");
+				const spoken = await heard();
+				oldServer = spoken.server;
+				const number = spoken.number;
+				staleQuery = `?server=${oldServer}&after=${number}`;
+				stop();
+				await start(50);
+			});
+
+			it("gives the phone the first message again despite its cursor", async () => {
+				await say("after the restart");
+
+				expect(await heard(staleQuery)).toMatchObject({
+					number: 1,
+					text: "after the restart",
+				});
+			});
+
+			it("tells the phone it is a new server", async () => {
+				await say("after the restart");
+				const { server: newServer } = await heard(staleQuery);
+
+				expect(newServer).not.toBe(oldServer);
+			});
+
+			it("does not reject a cursor ahead of the new numbers", async () => {
+				const response = await hear(staleQuery);
+
+				expect(response.status).toBe(204);
+			});
+		});
+
+		describe("when the phone reports something The Operator said", () => {
+			it("gives it to the agent", async () => {
+				await report("run the tests");
+
+				expect(await (await listen()).text()).toBe("run the tests");
+			});
+
+			it("answers the phone with 204", async () => {
+				const response = await report("run the tests");
+
+				expect(response.status).toBe(204);
+			});
+
+			it("trims whitespace around it", async () => {
+				await report("  spoken words\n");
+
+				expect(await (await listen()).text()).toBe("spoken words");
+			});
+
+			it("rejects an empty message with 400", async () => {
+				const response = await report("  \n");
+
+				expect(response.status).toBe(400);
+			});
+
+			it("rejects a message without an id with 400", async () => {
+				const response = await post(fromOperatorPath, "hello");
+
+				expect(response.status).toBe(400);
+			});
+
+			it.each([
+				"has space",
+				"semi;colon",
+				"x".repeat(65),
+			])("rejects the id %s with 400", async (id) => {
+				const response = await report("hello", encodeURIComponent(id));
+
+				expect(response.status).toBe(400);
+			});
+
+			it("does not keep a message that was rejected", async () => {
+				await post(fromOperatorPath, "hello");
+				const response = await listen();
+
+				expect(response.status).toBe(204);
+			});
+		});
+
+		describe("when the phone reports the same id twice", () => {
+			beforeEach(async () => {
+				await report("run the tests", "same-id");
+			});
+
+			it("answers the repeat with 204", async () => {
+				const response = await report("run the tests", "same-id");
+
+				expect(response.status).toBe(204);
+			});
+
+			it("gives the agent the message once", async () => {
+				await report("run the tests", "same-id");
+				await listen();
+				const response = await listen();
+
+				expect(response.status).toBe(204);
+			});
+
+			it("still gives the agent the message after it was heard", async () => {
+				await listen();
+				const response = await report("run the tests", "same-id");
+				const next = await listen();
+
+				expect([response.status, next.status]).toEqual([204, 204]);
+			});
+
+			it("takes a different id as a new message", async () => {
+				await report("again", "other-id");
+				await listen();
+
+				expect(await (await listen()).text()).toBe("again");
+			});
+		});
+
+		it("answers an agent's GET with 204 when nothing arrives within the hold", async () => {
+			const response = await listen();
 
 			expect(response.status).toBe(204);
-		});
-
-		it("answers a GET with 204 when nothing arrives within the hold", async () => {
-			const response = await call(toOperatorPath);
-
-			expect(response.status).toBe(204);
-		});
-
-		it("trims whitespace around a message", async () => {
-			await post(fromOperatorPath, "  spoken words\n");
-			const response = await call(fromOperatorPath);
-
-			expect(await response.text()).toBe("spoken words");
 		});
 
 		it("keeps the two directions apart", async () => {
-			await post(toOperatorPath, "for the phone");
-			const response = await call(fromOperatorPath);
+			await say("for the phone");
+			const response = await listen();
 
 			expect(response.status).toBe(204);
-		});
-
-		it("rejects an empty message with 400", async () => {
-			const response = await post(fromOperatorPath, "  \n");
-
-			expect(response.status).toBe(400);
 		});
 
 		it("rejects a request without the client header with 403", async () => {
@@ -94,11 +332,11 @@ describe("startServer()", () => {
 		});
 
 		it("does not keep a message posted without the client header", async () => {
-			await fetch(`${address}${fromOperatorPath}`, {
+			await fetch(`${address}${fromOperatorPath}?id=abc`, {
 				method: "POST",
 				body: "from a web page",
 			});
-			const response = await call(fromOperatorPath);
+			const response = await listen();
 
 			expect(response.status).toBe(204);
 		});
@@ -117,7 +355,7 @@ describe("startServer()", () => {
 
 		it("keeps serving after a POST drops partway through its body", async () => {
 			await dropPostPartway(toOperatorPath);
-			const response = await post(toOperatorPath, "after");
+			const response = await say("after");
 
 			expect(response.status).toBe(204);
 		});
@@ -130,17 +368,35 @@ describe("startServer()", () => {
 			await call(toOperatorPath, { signal: AbortSignal.timeout(20) }).catch(
 				() => undefined,
 			);
-			await post(toOperatorPath, "after");
-			const response = await call(toOperatorPath);
+			await say("after");
 
-			expect(await response.text()).toBe("after");
+			expect((await heard()).text).toBe("after");
 		});
 
-		it("gives a waiting GET the message posted while it waits", async () => {
-			const waiting = call(fromOperatorPath);
-			await post(fromOperatorPath, "hello");
+		it("gives a waiting phone the message the agent says while it waits", async () => {
+			const waiting = hear();
+			await say("hello");
+
+			expect(((await (await waiting).json()) as SpokenMessage).text).toBe(
+				"hello",
+			);
+		});
+
+		it("gives a waiting agent the message the phone reports while it waits", async () => {
+			const waiting = listen();
+			await report("hello");
 
 			expect(await (await waiting).text()).toBe("hello");
+		});
+
+		describe("when the phone dies before the answer reaches it", () => {
+			it("gives the same message to the next ask", async () => {
+				const asking = await askAndDie("");
+				await say("hello");
+				await asking.die();
+
+				expect(await heard()).toMatchObject({ number: 1, text: "hello" });
+			});
 		});
 	});
 

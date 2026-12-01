@@ -3,7 +3,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { PassThrough } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { chat } from "./chat.ts";
 import { listen, say } from "./client.ts";
@@ -72,6 +72,38 @@ describe("chat()", () => {
 			await chatting;
 
 			expect(await listen(address)).toBe("last words");
+		});
+	});
+
+	describe("when the server restarts", () => {
+		beforeEach(() => {
+			chatting = chat(address, input, output);
+		});
+
+		async function restart() {
+			const port = (server.address() as AddressInfo).port;
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+			server = await startServer({ port, holdMilliseconds: 20 });
+		}
+
+		it("still writes what the agent says", async () => {
+			await say(address, "before");
+			await once(output, "data");
+			await restart();
+			await vi.waitFor(() => say(address, "after"));
+			const [written] = await once(output, "data");
+
+			expect(written.toString()).toBe("after\n");
+		});
+
+		it("still sends what is typed", async () => {
+			await say(address, "before");
+			await once(output, "data");
+			await restart();
+			input.write("run the tests\n");
+
+			expect(await listen(address)).toBe("run the tests");
 		});
 	});
 
