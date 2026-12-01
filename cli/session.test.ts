@@ -151,6 +151,19 @@ describe("session()", () => {
 		});
 	});
 
+	describe("when stopped before it starts", () => {
+		it("starts nothing", async () => {
+			stop.abort();
+
+			await expect(
+				session(address, stop.signal, {
+					program: "hud-test-no-such-program",
+					programArguments: [],
+				}),
+			).resolves.toBeUndefined();
+		});
+	});
+
 	describe("when `claude` exits by itself", () => {
 		beforeEach(async () => {
 			startSession();

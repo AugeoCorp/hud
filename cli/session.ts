@@ -24,7 +24,8 @@ const claudeCommand = {
  * Runs a headless Claude Code session in the current directory. What The
  * Operator says goes in as messages, and the text each turn ends with is said
  * back. Resolves after `stop` aborts and the session has finished its current
- * turn, and said what it ended with. Rejects if `claude` can't start or exits by itself, or if `hud serve`
+ * turn, and said what it ended with. Returns at once if `stop` has already
+ * aborted. Rejects if `claude` can't start or exits by itself, or if `hud serve`
  * can't be reached.
  */
 export async function session(
@@ -32,6 +33,9 @@ export async function session(
 	stop: AbortSignal,
 	{ program, programArguments } = claudeCommand,
 ) {
+	if (stop.aborted) {
+		return;
+	}
 	const child = spawn(program, programArguments, {
 		stdio: ["pipe", "pipe", "inherit"],
 	});
