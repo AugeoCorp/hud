@@ -323,6 +323,41 @@ struct ServeClientTests {
 			)
 			#expect(second.query("after") == "1")
 		}
+
+		@Test("reports connected again under a changed token")
+		func reportsConnectedAgain() async throws {
+			StandInServer.answer(with: [
+				.message(server: "a", number: 1, text: "one"),
+				.message(server: "a", number: 2, text: "two"),
+			])
+			_ = try await client.hear()
+			await client.change(token: "new-token")
+			_ = try await client.hear()
+
+			var reported: [ServeClient.Connection] = []
+			for await connection in client.connections.prefix(2) {
+				reported.append(connection)
+			}
+			#expect(reported == [.connected, .connected])
+		}
+
+		@Test("sends a reply refused under a replaced token again, with the same id")
+		func resendsUnderTheNewToken() async throws {
+			let client = client
+			StandInServer.answer(with: [
+				.after({ await client.change(token: "new-token") }, .status(401)),
+				.status(204),
+			])
+			try await client.reply("hello")
+
+			let asked = StandInServer.asked
+			#expect(asked.count == 2)
+			#expect(
+				asked[1].value(forHTTPHeaderField: "Authorization")
+					== "Bearer new-token"
+			)
+			#expect(asked[1].query("id") == asked[0].query("id"))
+		}
 	}
 
 	@Suite("with the wrong pairing token")
