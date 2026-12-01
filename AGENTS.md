@@ -212,29 +212,7 @@ src/
 - **Line width:** 80 columns
 - **Import alias:** `@/*` maps to `src/*`
 - **Imports:** Auto-organized by Biome
-- **Object/interface properties:** Order by importance, not alphabetically.
-  Group related properties together. Identifying fields (e.g., `identifier`)
-  come first, core fields next, optional/metadata fields last.
-- Prefer named exports over default exports (except for pages/layouts)
-- Use `function` declarations for components, not arrow functions
-- **Function ordering:** Most important first, helpers last. Exported/primary
-  functions at the top of the file, internal helpers below in descending
-  importance. Since functions are hoisted, usage order doesn't matter.
-- **Variable naming:** Use full words, not abbreviations (e.g., `action` not
-  `fn`, `implementation` not `impl`, `context` not `ctx`)
-- **Iteration:** Prefer enumerables (`forEach`, `map`, `reduce`, `filter`,
-  `find`) over `for` loops.
-- **Directory modules:** When a module grows into a directory, use `index.ts` as
-  a barrel export only — the implementation lives in a named file (e.g.,
-  `machineBuilder/index.ts` re-exports from `machineBuilder/machineBuilder.ts`)
-- When coding keep things simple and understandable. We don't want to
-  prematurely over engineer solutions. A good guideline is how easy is it to
-  mutate the code. As the only certainty we have is that we're going to have
-  change what we've written. Following this will emerge good practices tempered
-  by not getting too ahead of ourselves.
-- Follow existing patterns and conventions within a code base. When possible
-  similar systems should work in the same way so you can make easier connections
-  about how things work.
+- Pages and layouts are the default exports.
 
 ## Testing Conventions
 
@@ -264,8 +242,5 @@ Run `npm run verify` to run tests, auto-fix lint issues, and typecheck.
 - **File references in conversation text** use project-relative paths (e.g.,
   `src/db/schema.ts:14`), not absolute paths. The project root is the implicit
   base.
-- **Slow down before writing.** Read each task fully and think through naming,
-  file placement, and structure before writing code — don't rush to a working
-  result and clean up later.
 - **Keep tests in sync.** When modifying a module that has a `.test` file,
   update the tests in the same pass. Don't leave them stale.
