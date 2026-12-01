@@ -300,6 +300,10 @@ describe("session()", () => {
 		it("fails with the way it exited", async () => {
 			await expect(running).rejects.toThrow(/exited with code 3/);
 		});
+
+		it("tells The Operator the session ended", async () => {
+			expect(await phoneHears()).toBe("The session ended.");
+		});
 	});
 
 	describe("when `claude` isn't installed", () => {
@@ -314,6 +318,10 @@ describe("session()", () => {
 			await expect(running).rejects.toThrow(
 				/Can't start `hud-test-no-such-program`. Is it installed\?/,
 			);
+		});
+
+		it("tells The Operator the session ended", async () => {
+			expect(await phoneHears()).toBe("The session ended.");
 		});
 	});
 
