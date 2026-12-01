@@ -26,7 +26,7 @@ const claudeCommand = {
  * back. Resolves after `stop` aborts and the session has finished its current
  * turn, and said what it ended with. Returns at once if `stop` has already
  * aborted. Rejects if `claude` can't start or exits by itself, or if `hud serve`
- * can't be reached.
+ * can't be reached, in which case it ends `claude` first.
  */
 export async function session(
 	address: string,
@@ -89,6 +89,12 @@ export async function session(
 		if (claudeEnded && !stop.aborted) {
 			// The failure being thrown is the one to report, not this one.
 			await say(address, "The session ended.").catch(() => {});
+		}
+		if (!claudeEnded && !stop.aborted) {
+			// Only a failure gets here. Closing input doesn't stop a running turn,
+			// and nobody can hear or stop `claude` any more.
+			child.kill();
+			await exited.catch(() => {});
 		}
 	}
 }

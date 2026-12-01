@@ -18,6 +18,7 @@ describe("session()", () => {
 	let stop: AbortController;
 	let running: Promise<void>;
 	let phone: Phone;
+	let heldPid: number | undefined;
 
 	beforeEach(async () => {
 		server = await startServer({ port: 0, holdMilliseconds: 20 });
@@ -27,6 +28,9 @@ describe("session()", () => {
 	});
 
 	afterEach(() => {
+		if (heldPid !== undefined && isRunning(heldPid)) {
+			process.kill(heldPid, "SIGKILL");
+		}
 		server.closeAllConnections();
 		server.close();
 	});
@@ -43,6 +47,21 @@ describe("session()", () => {
 
 	function phoneHears() {
 		return phone.hear();
+	}
+
+	/** Starts a turn the stand-in won't finish until `finishHeldTurn()`. */
+	async function holdTurnOpen() {
+		await operatorSays("hold");
+		heldPid = Number((await phoneHears())?.replace("pid ", ""));
+	}
+
+	function isRunning(pid: number | undefined) {
+		try {
+			process.kill(pid as number, 0);
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	describe("when The Operator speaks", () => {
@@ -148,6 +167,25 @@ describe("session()", () => {
 			});
 
 			expect(await response.text()).toBe("late");
+		});
+	});
+
+	describe("when `hud serve` goes away during a turn", () => {
+		beforeEach(async () => {
+			startSession();
+			await holdTurnOpen();
+			server.closeAllConnections();
+			await new Promise((resolve) => server.close(resolve));
+		});
+
+		it("fails with the error from reaching `hud serve`", async () => {
+			await expect(running).rejects.toThrow(/Is `hud serve` running\?/);
+		});
+
+		it("has ended `claude` by the time it fails", async () => {
+			await running.catch(() => {});
+
+			expect(isRunning(heldPid)).toBe(false);
 		});
 	});
 
