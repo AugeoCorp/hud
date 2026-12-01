@@ -9,6 +9,15 @@ lines.on("line", (line) => {
 	print({ type: "system", subtype: "init" });
 	process.stdout.write("this line is not JSON\n");
 	print({ type: "something_new_from_a_later_version" });
+	if (content === "arguments") {
+		// Everything after the script path, as `session` passed it.
+		print({
+			type: "result",
+			subtype: "success",
+			result: JSON.stringify(process.argv.slice(2)),
+		});
+		return;
+	}
 	if (content === "exit now") {
 		process.exit(3);
 	}

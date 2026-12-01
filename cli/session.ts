@@ -20,6 +20,9 @@ const claudeCommand = {
 	],
 };
 
+/** Which conversation to carry on. With neither, a new one starts. */
+export type Pickup = { continue?: boolean; resume?: string };
+
 /**
  * Runs a headless Claude Code session in the current directory. What The
  * Operator says goes in as messages, and the text each turn ends with is said
@@ -30,9 +33,10 @@ const claudeCommand = {
 export async function session(
 	address: string,
 	stop: AbortSignal,
+	pickup: Pickup = {},
 	{ program, programArguments } = claudeCommand,
 ) {
-	const child = spawn(program, programArguments, {
+	const child = spawn(program, [...programArguments, ...pickupFlags(pickup)], {
 		stdio: ["pipe", "pipe", "inherit"],
 	});
 	// A write after `claude` has gone is reported through its exit instead.
@@ -80,6 +84,21 @@ export async function session(
 		listening.abort();
 		closeInput();
 	}
+}
+
+// Always a fork: the conversation may still be open at a terminal, and two
+// processes writing to one conversation silently drop one side's turns.
+function pickupFlags({ continue: continueLast, resume }: Pickup) {
+	if (continueLast && resume !== undefined) {
+		throw new Error("Give --continue or --resume, not both.");
+	}
+	if (resume !== undefined && resume.trim() === "") {
+		throw new Error("--resume needs a session id.");
+	}
+	if (continueLast) {
+		return ["--continue", "--fork-session"];
+	}
+	return resume === undefined ? [] : ["--resume", resume, "--fork-session"];
 }
 
 async function passMessagesOn(

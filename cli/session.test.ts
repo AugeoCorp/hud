@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { clientHeader, fromOperatorPath, toOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
-import { session } from "./session.ts";
+import { type Pickup, session } from "./session.ts";
 
 const standIn = {
 	program: process.execPath,
@@ -28,8 +28,8 @@ describe("session()", () => {
 		server.close();
 	});
 
-	function startSession(command = standIn) {
-		running = session(address, stop.signal, command);
+	function startSession(command = standIn, pickup: Pickup = {}) {
+		running = session(address, stop.signal, pickup, command);
 		// A failure is checked by the test that expects it.
 		running.catch(() => {});
 	}
@@ -66,6 +66,54 @@ describe("session()", () => {
 				"heard hello",
 				"heard again",
 			]);
+		});
+	});
+
+	describe("when told to pick up a conversation", () => {
+		async function argumentsGiven(pickup: Pickup) {
+			startSession(standIn, pickup);
+			await operatorSays("arguments");
+			return JSON.parse(await phoneHears());
+		}
+
+		it("starts a new one by default", async () => {
+			expect(await argumentsGiven({})).toEqual([]);
+		});
+
+		it("carries on the most recent as a fork", async () => {
+			expect(await argumentsGiven({ continue: true })).toEqual([
+				"--continue",
+				"--fork-session",
+			]);
+		});
+
+		it("carries on the one with the given id as a fork", async () => {
+			expect(await argumentsGiven({ resume: "abc-123" })).toEqual([
+				"--resume",
+				"abc-123",
+				"--fork-session",
+			]);
+		});
+
+		it("still answers each message", async () => {
+			startSession(standIn, { resume: "abc-123" });
+			await operatorSays("hello");
+
+			expect(await phoneHears()).toBe("heard hello");
+		});
+
+		it("refuses both at once", async () => {
+			startSession(standIn, { continue: true, resume: "abc-123" });
+
+			await expect(running).rejects.toThrow(
+				"Give --continue or --resume, not both.",
+			);
+		});
+
+		it("refuses an empty id", async () => {
+			startSession(standIn, { resume: " " });
+
+			await expect(running).rejects.toThrow("--resume needs a session id.");
 		});
 	});
 
