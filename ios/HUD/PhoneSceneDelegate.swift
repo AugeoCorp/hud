@@ -1,6 +1,6 @@
 import UIKit
 
-/// The phone's own screen: the controller.
+/// The phone's own screen.
 final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
 	var window: UIWindow?
 
@@ -12,7 +12,7 @@ final class PhoneSceneDelegate: UIResponder, UIWindowSceneDelegate {
 		guard let windowScene = scene as? UIWindowScene else { return }
 
 		let window = UIWindow(windowScene: windowScene)
-		window.rootViewController = ControllerViewController()
+		window.rootViewController = PhoneTabBarController()
 		self.window = window
 		window.makeKeyAndVisible()
 	}

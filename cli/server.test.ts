@@ -5,17 +5,24 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	clientHeader,
 	fromOperatorPath,
+	maxMessageBytes,
 	type SpokenMessage,
 	toOperatorPath,
 } from "./protocol.ts";
 import { startServer } from "./server.ts";
+import { bearer, testToken } from "./token.test.support.ts";
 
 describe("startServer()", () => {
 	let server: Awaited<ReturnType<typeof startServer>>;
 	let address: string;
 
-	async function start(holdMilliseconds: number) {
-		server = await startServer({ port: 0, holdMilliseconds });
+	async function start(holdMilliseconds: number, host?: string) {
+		server = await startServer({
+			port: 0,
+			holdMilliseconds,
+			token: testToken,
+			host,
+		});
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 	}
 
@@ -26,7 +33,7 @@ describe("startServer()", () => {
 
 	function call(path: string, options: RequestInit = {}) {
 		return fetch(`${address}${path}`, {
-			headers: { [clientHeader]: "test" },
+			headers: { [clientHeader]: "test", authorization: bearer() },
 			...options,
 		});
 	}
@@ -64,7 +71,7 @@ describe("startServer()", () => {
 		return new Promise<void>((resolve) => {
 			const socket = connect(port, "127.0.0.1", () => {
 				socket.write(
-					`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n` +
+					`POST ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n` +
 						"Content-Length: 100\r\n\r\nhello",
 				);
 				setTimeout(() => socket.destroy(), 20);
@@ -75,12 +82,12 @@ describe("startServer()", () => {
 	}
 
 	/** Sends one request line as is, and returns the status line it gets back. */
-	function sendRaw(requestLine: string) {
+	function sendRaw(requestLine: string, authorization?: string) {
 		const { port } = server.address() as AddressInfo;
 		return new Promise<string>((resolve) => {
 			const socket = connect(port, "127.0.0.1", () => {
 				socket.write(
-					`${requestLine}\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nConnection: close\r\n\r\n`,
+					`${requestLine}\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n${authorization ? `authorization: ${authorization}\r\n` : ""}Connection: close\r\n\r\n`,
 				);
 			});
 			let received = "";
@@ -98,7 +105,7 @@ describe("startServer()", () => {
 		return new Promise<{ die: () => Promise<void> }>((resolve) => {
 			const socket = connect(port, "127.0.0.1", () => {
 				socket.write(
-					`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n\r\n`,
+					`GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n\r\n`,
 					() =>
 						resolve({
 							die: () =>
@@ -110,6 +117,56 @@ describe("startServer()", () => {
 				);
 			});
 			socket.on("error", () => undefined);
+		});
+	}
+
+	/** Sends `request` as it is and gives back whatever the server answers. */
+	function rawRequest(request: string) {
+		const { port } = server.address() as AddressInfo;
+		return new Promise<string>((resolve) => {
+			let answer = "";
+			const socket = connect(port, "127.0.0.1", () => socket.write(request));
+			socket.on("data", (chunk) => {
+				answer += chunk;
+				socket.destroy();
+			});
+			socket.on("error", () => undefined);
+			socket.on("close", () => resolve(answer));
+		});
+	}
+
+	/** Sends a POST claiming a huge body, and counts what the server takes. */
+	function bytesSentBeforeRefused() {
+		const { port } = server.address() as AddressInfo;
+		const chunk = Buffer.alloc(64 * 1024, "x");
+		const giveUpAt = 512 * 1024 * 1024;
+		return new Promise<number>((resolve) => {
+			let sent = 0;
+			let closed = false;
+			const socket = connect(port, "127.0.0.1", () => {
+				socket.write(
+					`POST ${toOperatorPath} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\nauthorization: ${bearer()}\r\n` +
+						`Content-Length: ${giveUpAt}\r\n\r\n`,
+				);
+				pump();
+			});
+
+			function pump() {
+				while (!closed && sent < giveUpAt) {
+					sent += chunk.length;
+					if (!socket.write(chunk)) {
+						socket.once("drain", pump);
+						return;
+					}
+				}
+				socket.destroy();
+			}
+
+			socket.on("error", () => undefined);
+			socket.on("close", () => {
+				closed = true;
+				resolve(sent);
+			});
 		});
 	}
 
@@ -302,7 +359,9 @@ describe("startServer()", () => {
 		});
 
 		it("rejects a request without the client header with 403", async () => {
-			const response = await fetch(`${address}${toOperatorPath}`);
+			const response = await fetch(`${address}${toOperatorPath}`, {
+				headers: { authorization: bearer() },
+			});
 
 			expect(response.status).toBe(403);
 		});
@@ -311,8 +370,134 @@ describe("startServer()", () => {
 			await fetch(`${address}${fromOperatorPath}?id=abc`, {
 				method: "POST",
 				body: "from a web page",
+				headers: { authorization: bearer() },
 			});
 			const response = await listen();
+
+			expect(response.status).toBe(204);
+		});
+
+		describe("without a valid token", () => {
+			const refused: [string, HeadersInit][] = [
+				["no Authorization header", {}],
+				["a wrong token", { authorization: bearer("wrong") }],
+				[
+					"only the start of the token",
+					{ authorization: bearer("test-token") },
+				],
+				[
+					"the token with more after it",
+					{ authorization: bearer(`${testToken}x`) },
+				],
+				["an empty token", { authorization: "Bearer " }],
+				["the token without a scheme", { authorization: testToken }],
+				["another scheme", { authorization: `Basic ${testToken}` }],
+				["the token in the wrong header", { "x-hud-token": testToken }],
+			];
+
+			function callWith(headers: HeadersInit, path = toOperatorPath) {
+				return fetch(`${address}${path}`, {
+					headers: { [clientHeader]: "test", ...headers },
+				});
+			}
+
+			it.each(refused)("answers 401 for %s", async (_name, headers) => {
+				const response = await callWith(headers);
+
+				expect(response.status).toBe(401);
+			});
+
+			it("does not keep what a stranger says to the phone", async () => {
+				await fetch(`${address}${toOperatorPath}`, {
+					method: "POST",
+					body: "from a stranger",
+					headers: { [clientHeader]: "test" },
+				});
+				const response = await hear();
+
+				expect(response.status).toBe(204);
+			});
+
+			it("does not keep what a stranger says as The Operator", async () => {
+				await fetch(`${address}${fromOperatorPath}?id=abc`, {
+					method: "POST",
+					body: "from a stranger",
+					headers: { [clientHeader]: "test", authorization: bearer("wrong") },
+				});
+				const response = await listen();
+
+				expect(response.status).toBe(204);
+			});
+
+			it("answers 401 for an unknown path, so paths are not given away", async () => {
+				const response = await callWith({}, "/elsewhere");
+
+				expect(response.status).toBe(401);
+			});
+
+			it("answers 401 before asking for the client header", async () => {
+				const response = await fetch(`${address}${toOperatorPath}`);
+
+				expect(response.status).toBe(401);
+			});
+
+			it("does not put the token in the answer to a near miss", async () => {
+				const response = await callWith({
+					authorization: bearer(testToken.slice(0, -1)),
+				});
+
+				expect(await response.text()).not.toContain(testToken);
+			});
+
+			it("asks for a bearer token, as a 401 must", async () => {
+				const response = await callWith({});
+
+				expect(response.headers.get("www-authenticate")).toBe("Bearer");
+			});
+
+			describe.each(["OPTIONS", "HEAD"])("for %s", (method) => {
+				it("answers 401", async () => {
+					const response = await fetch(`${address}${toOperatorPath}`, {
+						method,
+					});
+
+					expect(response.status).toBe(401);
+				});
+
+				it("sends no CORS headers, so a web page can't use it", async () => {
+					const response = await fetch(`${address}${toOperatorPath}`, {
+						method,
+						headers: {
+							origin: "https://example.com",
+							"access-control-request-method": "POST",
+						},
+					});
+
+					expect(
+						[...response.headers.keys()].filter((name) =>
+							name.startsWith("access-control-"),
+						),
+					).toEqual([]);
+				});
+			});
+
+			it("answers 401 when the wrong token comes first of two Authorization headers", async () => {
+				const response = await rawRequest(
+					`GET ${toOperatorPath} HTTP/1.1\r\nHost: 127.0.0.1\r\n${clientHeader}: test\r\n` +
+						`authorization: ${bearer("wrong")}\r\nauthorization: ${bearer()}\r\n\r\n`,
+				);
+
+				expect(response).toMatch(/^HTTP\/1\.1 401 /);
+			});
+		});
+
+		it("takes the scheme in any case", async () => {
+			const response = await call(fromOperatorPath, {
+				headers: {
+					[clientHeader]: "test",
+					authorization: `bearer ${testToken}`,
+				},
+			});
 
 			expect(response.status).toBe(204);
 		});
@@ -336,14 +521,76 @@ describe("startServer()", () => {
 			expect(response.status).toBe(204);
 		});
 
-		it("answers a request target that is not a URL with 400 and keeps serving", async () => {
+		it("answers a request target that is not a URL with 401 when there is no token", async () => {
 			const status = await sendRaw("GET //[ HTTP/1.1");
+
+			expect(status).toBe("HTTP/1.1 401 Unauthorized");
+		});
+
+		it("answers a request target that is not a URL with 400 when there is a token, and keeps serving", async () => {
+			const status = await sendRaw("GET //[ HTTP/1.1", bearer());
 			const response = await say("after");
 
 			expect([status, response.status]).toEqual([
 				"HTTP/1.1 400 Bad Request",
 				204,
 			]);
+		});
+	});
+
+	describe("with a message at the limit", () => {
+		beforeEach(() => start(50));
+
+		it("keeps a message of exactly the limit", async () => {
+			await say("x".repeat(maxMessageBytes));
+
+			expect((await heard()).text).toHaveLength(maxMessageBytes);
+		});
+
+		it("answers 413 for a message one byte over", async () => {
+			const response = await say("x".repeat(maxMessageBytes + 1));
+
+			expect(response.status).toBe(413);
+		});
+
+		it("answers 413 on the phone's side as well", async () => {
+			const response = await report("x".repeat(maxMessageBytes + 1));
+
+			expect(response.status).toBe(413);
+		});
+
+		it("does not keep a message that was too large", async () => {
+			await say("x".repeat(maxMessageBytes + 1));
+			const response = await hear();
+
+			expect(response.status).toBe(204);
+		});
+
+		it("counts bytes, not characters", async () => {
+			const response = await say("é".repeat(maxMessageBytes / 2 + 1));
+
+			expect(response.status).toBe(413);
+		});
+
+		it("closes the connection after a 413", async () => {
+			const response = await say("x".repeat(maxMessageBytes + 1));
+
+			expect(response.headers.get("connection")).toBe("close");
+		});
+
+		it("stops taking a body that never ends", async () => {
+			const sent = await bytesSentBeforeRefused();
+
+			// What the two sockets' buffers hold is all it takes; 32 MB is far
+			// below the 512 MB the sender offers.
+			expect(sent).toBeLessThan(32 * 1024 * 1024);
+		});
+
+		it("keeps serving afterwards", async () => {
+			await say("x".repeat(maxMessageBytes + 1));
+			const response = await say("small");
+
+			expect(response.status).toBe(204);
 		});
 	});
 
@@ -408,15 +655,29 @@ describe("startServer()", () => {
 		});
 	});
 
+	describe("where it listens", () => {
+		it("is loopback only, unless told otherwise", async () => {
+			await start(50);
+
+			expect((server.address() as AddressInfo).address).toBe("127.0.0.1");
+		});
+
+		it("is the address it is given", async () => {
+			await start(50, "0.0.0.0");
+
+			expect((server.address() as AddressInfo).address).toBe("0.0.0.0");
+		});
+	});
+
 	describe("when the port is already in use", () => {
 		beforeEach(() => start(50));
 
 		it("fails to start", async () => {
 			const port = (server.address() as AddressInfo).port;
 
-			await expect(startServer({ port, holdMilliseconds: 50 })).rejects.toThrow(
-				/EADDRINUSE/,
-			);
+			await expect(
+				startServer({ port, holdMilliseconds: 50, token: testToken }),
+			).rejects.toThrow(/EADDRINUSE/);
 		});
 	});
 });

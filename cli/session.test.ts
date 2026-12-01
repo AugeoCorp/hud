@@ -6,6 +6,7 @@ import { Phone, say } from "./client.ts";
 import { clientHeader, fromOperatorPath } from "./protocol.ts";
 import { startServer } from "./server.ts";
 import { session } from "./session.ts";
+import { bearer, testToken } from "./token.test.support.ts";
 
 const standIn = {
 	program: process.execPath,
@@ -23,7 +24,11 @@ describe("session()", () => {
 	let waitingListeners: number;
 
 	beforeEach(async () => {
-		server = await startServer({ port: 0, holdMilliseconds: 10_000 });
+		server = await startServer({
+			port: 0,
+			holdMilliseconds: 10_000,
+			token: testToken,
+		});
 		address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 		listensSeen = 0;
 		waitingListeners = 0;
@@ -37,7 +42,7 @@ describe("session()", () => {
 			}
 		});
 		stop = new AbortController();
-		phone = new Phone(address);
+		phone = new Phone(address, testToken);
 	});
 
 	afterEach(() => {
@@ -49,7 +54,7 @@ describe("session()", () => {
 	});
 
 	function startSession(command = standIn) {
-		running = session(address, stop.signal, command);
+		running = session(address, testToken, stop.signal, command);
 		// A failure is checked by the test that expects it.
 		running.catch(() => {});
 	}
@@ -97,6 +102,18 @@ describe("session()", () => {
 			expect([await phoneHears(), await phoneHears()]).toEqual([
 				"heard hello",
 				"heard again",
+			]);
+		});
+	});
+
+	describe("when it starts `claude`", () => {
+		it("asks for auto permission mode", async () => {
+			startSession();
+			await operatorSays("arguments");
+
+			expect(JSON.parse((await phoneHears()) ?? "")).toEqual([
+				"--permission-mode",
+				"auto",
 			]);
 		});
 	});
@@ -170,7 +187,7 @@ describe("session()", () => {
 		it("doesn't say the session ended", async () => {
 			await phoneHears();
 			await running;
-			await say(address, "after");
+			await say(address, testToken, "after");
 
 			expect(await phoneHears()).toBe("after");
 		});
@@ -192,7 +209,7 @@ describe("session()", () => {
 		it("leaves what The Operator says next for whoever listens", async () => {
 			await operatorSays("late");
 			const response = await fetch(`${address}${fromOperatorPath}`, {
-				headers: { [clientHeader]: "test" },
+				headers: { [clientHeader]: "test", authorization: bearer() },
 			});
 			await finishHeldTurn();
 			await running;
@@ -225,7 +242,7 @@ describe("session()", () => {
 			stop.abort();
 
 			await expect(
-				session(address, stop.signal, {
+				session(address, testToken, stop.signal, {
 					program: "hud-test-no-such-program",
 					programArguments: [],
 				}),
@@ -277,6 +294,17 @@ describe("session()", () => {
 
 		it("says to start `hud serve`", async () => {
 			await expect(running).rejects.toThrow(/Is `hud serve` running\?/);
+		});
+	});
+
+	describe("with a token the server doesn't know", () => {
+		beforeEach(() => {
+			running = session(address, "not-the-token", stop.signal, standIn);
+			running.catch(() => {});
+		});
+
+		it("fails plainly", async () => {
+			await expect(running).rejects.toThrow(/didn't accept the token/);
 		});
 	});
 });

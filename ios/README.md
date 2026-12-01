@@ -1,12 +1,14 @@
 # HUD for iOS
 
 A thin iOS app that shows the HUD's Next.js pages full screen on XR glasses
-plugged into the phone over USB-C. The phone screen is the controller; for now
-it only sets the address and shows what display is connected.
+plugged into the phone over USB-C, and holds a typed conversation with your
+coding agent through `hud serve`. The phone screen has two tabs: Glasses sets
+the HUD address and shows what display is connected, and Chat talks to the
+agent.
 
-Keep it thin. The app puts a web view on the glasses and remembers the address.
-Everything else, including deciding between 2D and 3D, belongs in the page, so
-an Android port stays small.
+Keep it thin. The app puts a web view on the glasses, remembers addresses and
+holds the conversation with `hud serve`. Everything visual, including deciding
+between 2D and 3D, belongs in the page, so an Android port stays small.
 
 Needs iOS 27 (it uses `UISceneAccessory`, which iOS 27 requires to get a glasses
 scene) and a phone with USB-C DisplayPort out: iPhone 15 or newer, not the 16e
@@ -19,8 +21,8 @@ or Air.
 2. Generate the Xcode project: `brew install xcodegen`, then `xcodegen` in this
    directory. The `.xcodeproj` is generated, so it isn't committed.
 3. Open `HUD.xcodeproj`, pick your team under Signing, and run on the phone.
-4. Enter your computer's address in the app, for example its Tailscale IP:
-   `100.x.y.z:3000`.
+4. On the Glasses tab, enter your computer's address, for example its Tailscale
+   IP: `100.x.y.z:3000`.
 5. Plug in the glasses. You'll see "Hello, world" with a 2D badge.
 6. Switch the glasses to Full SBS 3D (Viture: double press the right button).
    The page sees a 32:9 window, draws once per eye, and the badge reads 3D.
@@ -28,6 +30,22 @@ or Air.
 The app logs every glasses display it gets, with its size and available modes,
 under the `display` category of `com.augeocorp.hud` in Console. That's the first
 thing to check if Full SBS doesn't show up as 3840×1080.
+
+## Chat With the Agent
+
+1. Start `hud serve` on your computer. It prints a pairing token.
+2. On the Chat tab, enter the computer's address with port 4837, for example
+   `100.x.y.z:4837`, and the pairing token. The token is kept in the Keychain.
+3. The status line says whether `hud serve` answers. "Retrying" means it can't
+   be reached; the app keeps trying and sends what you typed once it can. A
+   refused token stops it until you enter the token again.
+
+The chat only runs while the app is in front. Coming back to it asks `hud serve`
+again for anything said meanwhile. The address and token are kept across
+launches; the conversation isn't.
+
+`ServeClientTests` test the chat's connection to `hud serve` against a stand-in
+server; CI runs them on a simulator.
 
 ## CI and TestFlight
 
