@@ -33,7 +33,7 @@ describe("startServer()", () => {
 	describe("with a short hold", () => {
 		beforeEach(() => start(50));
 
-		it("gives a waiting GET a message posted before it asked", async () => {
+		it("gives a GET the message posted before it asked", async () => {
 			await post(toOperatorPath, "hello");
 			const response = await call(toOperatorPath);
 
